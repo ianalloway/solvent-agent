@@ -159,6 +159,22 @@ def test_verify_rejects_archives_that_are_not_backups(tmp_path):
     assert backup.verify(junk)["problems"][0].startswith("unreadable archive")
 
 
+@pytest.mark.parametrize(
+    "manifest",
+    [[], {"format": 1}, {"format": 1, "created_at": "x", "files": 3, "databases": {}}],
+)
+def test_verify_reports_a_malformed_manifest_instead_of_crashing(tmp_path, manifest):
+    archive = tmp_path / "odd.tar.gz"
+    data = json.dumps(manifest).encode()
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo(backup.MANIFEST)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    report = backup.verify(archive)
+    assert report["ok"] is False
+    assert report["problems"] == ["malformed manifest"]
+
+
 def test_retention_keeps_the_newest(home):
     base = time.time()
     for days in range(3):

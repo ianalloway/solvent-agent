@@ -184,8 +184,22 @@ def _read_manifest(tar: tarfile.TarFile) -> dict:
         raise BackupError("no manifest: not a SOLVENT backup")
     with handle:
         manifest = json.load(handle)
+    if not isinstance(manifest, dict):
+        raise BackupError("malformed manifest")
     if manifest.get("format") != FORMAT:
         raise BackupError(f"unsupported backup format {manifest.get('format')!r}")
+    files, databases = manifest.get("files"), manifest.get("databases")
+    if (
+        not isinstance(manifest.get("created_at"), str)
+        or not isinstance(files, list)
+        or not all(isinstance(name, str) for name in files)
+        or not isinstance(databases, dict)
+        or not all(
+            isinstance(name, str) and isinstance(facts, dict) and "rows" in facts
+            for name, facts in databases.items()
+        )
+    ):
+        raise BackupError("malformed manifest")
     return manifest
 
 
