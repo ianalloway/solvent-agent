@@ -14,11 +14,25 @@
 /solvent/spending.py          @ianalloway
 /solvent/pricing.py           @ianalloway
 /solvent/reconcile.py         @ianalloway
+/solvent/resource_budget.py   @ianalloway
+/solvent/intake.py            @ianalloway
 /solvent/security.py          @ianalloway
 
 # Payment endpoints and webhooks
 /solvent/server.py            @ianalloway
 /solvent/webhook_log.py       @ianalloway
+
+# Credentials, delivery tokens and outbound requests
+/solvent/access.py            @ianalloway
+/solvent/delivery.py          @ianalloway
+/solvent/provider_http.py     @ianalloway
+/solvent/llm_backend.py       @ianalloway
+/solvent/push.py              @ianalloway
+
+# Writes outside SOLVENT's own data: backups and the OpenClaw Gateway workspace
+/solvent/backup.py            @ianalloway
+/solvent/openclaw.py          @ianalloway
+/solvent/templates/openclaw/  @ianalloway
 
 # CI, release and repo automation
 /.github/                     @ianalloway
