@@ -62,7 +62,15 @@ def install_skill(skills_dir: Path, *, force: bool = False) -> str:
         return "kept"
     path = skill_path(skills_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(skill_text(), encoding="utf-8")
+    # A running Gateway may read the skill at any moment: write a sibling and
+    # rename it into place, which also replaces a symlink rather than writing
+    # through it to wherever it points.
+    partial = path.with_name(f".{path.name}.{os.getpid()}.partial")
+    try:
+        partial.write_text(skill_text(), encoding="utf-8")
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
     return "installed" if status == "missing" else "updated"
 
 
