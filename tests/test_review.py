@@ -278,3 +278,106 @@ def test_approved_runner_executes_after_review_locks_are_released(treasury):
             return "runner acquired lock"
 
     assert approve(treasury, "BIG", runner=runner)["result"] == "runner acquired lock"
+
+
+def test_rule_of_a_reason_without_a_rule_is_blank():
+    from solvent.review import _rule_of
+
+    assert _rule_of("held for a human") == ""
+
+
+def test_job_payload_reads_a_dict_and_survives_malformed_json(treasury):
+    assert job_payload({"job_payload_json": {"id": "D", "topic": "t"}}) == {
+        "id": "D",
+        "topic": "t",
+    }
+    row = {"id": "M", "topic": "t", "budget_cents": 100, "job_payload_json": "{not json"}
+    assert job_payload(row)["id"] == "M"
+    assert job_payload(row)["budget_cents"] == 100
+
+
+# ---- `solvent review` CLI ------------------------------------------------
+
+
+@pytest.fixture
+def cli(treasury, monkeypatch, capsys):
+    """Run ``solvent review <args>`` against the fixture treasury."""
+    import solvent.review as review_mod
+
+    monkeypatch.setattr(review_mod, "Treasury", lambda: treasury)
+
+    def run(*args: str) -> tuple[int, str, str]:
+        monkeypatch.setattr("sys.argv", ["solvent review", *args])
+        try:
+            review_mod.main()
+            code = 0
+        except SystemExit as exc:
+            code = exc.code or 0
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return run
+
+
+def test_cli_lists_the_queue_by_default_and_as_json(cli, treasury):
+    _held(treasury)
+    code, out, _ = cli()
+    assert code == 0
+    assert "REVIEW QUEUE" in out and "BIG" in out and "oversized_order" in out
+
+    code, out, _ = cli("--json", "list")
+    assert code == 0
+    assert [row["job_id"] for row in json.loads(out)] == ["BIG"]
+
+
+def test_cli_approve_queues_for_the_worker(cli, treasury):
+    _held(treasury)
+    code, out, _ = cli("approve", "BIG")
+    assert code == 0
+    assert "Approved BIG (overrode oversized_order)" in out
+    assert "queued for the worker" in out
+    assert pending(treasury) == []
+
+    _held(treasury, job_id="BIG2")
+    code, out, _ = cli("--json", "approve", "BIG2")
+    assert code == 0
+    assert json.loads(out)["queued"] is True
+
+
+def test_cli_approve_run_hands_the_job_to_an_agent(cli, treasury, monkeypatch):
+    _held(treasury)
+    ran = []
+
+    class FakeSolvent:
+        def __init__(self, fresh):
+            assert fresh is False  # never wipe the live home from a review
+
+        def handle_job(self, job):
+            ran.append(job["id"])
+            return {"stage": "completed", "job_id": job["id"]}
+
+    monkeypatch.setattr("solvent.agent.Solvent", FakeSolvent)
+    code, out, _ = cli("approve", "BIG", "--run")
+    assert code == 0
+    assert ran == ["BIG"]
+    assert "run now" in out
+
+
+def test_cli_reject_records_the_reason(cli, treasury):
+    _held(treasury)
+    code, out, _ = cli("reject", "BIG", "--reason", "looks like card testing")
+    assert code == 0
+    assert "Rejected BIG: looks like card testing" in out
+    assert treasury.get_job("BIG")["status"] == "cancelled"
+
+    _held(treasury, job_id="BIG2")
+    code, out, _ = cli("--json", "reject", "BIG2")
+    assert json.loads(out) == {"job_id": "BIG2", "reason": "no reason given"}
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_cli_refuses_a_job_that_is_not_held(cli, treasury, action):
+    code, out, err = cli(action, "NOPE")
+    assert code == 1
+    assert out == ""
+    assert err.strip()
