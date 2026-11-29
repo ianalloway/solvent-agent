@@ -15,6 +15,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 - `solvent backup` writes an owner-only archive of the treasury and webhook databases (online SQLite snapshots, consistent under live writes), config, policies, workspace and delivered briefs, with a manifest of row counts. `--keep` prunes old archives, `--list` lists them, `--verify` checks integrity against the manifest, and `--restore --into` unpacks into an empty directory. `docs/HETZNER.md` adds a daily systemd timer.
 
 ### Fixed
+- The chat `list_jobs` tool no longer silently stops at the 10 most recent jobs. It pages newest first with optional `limit` (default 10, max 50) and `offset`, and returns `{jobs, total, offset, limit, has_more, next_offset}` so the caller knows when older jobs exist.
 - Docs and messages no longer say the OpenClaw app can use SOLVENT's pairing tokens, gateway password or discovery document. The app pairs with an OpenClaw Gateway.
 
 ### Removed

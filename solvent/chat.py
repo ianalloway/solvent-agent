@@ -27,6 +27,27 @@ _BUDGET_RE = re.compile(
 )
 _MAX_SLOT_SCAN_CHARS = 4000
 
+#: ``list_jobs`` pages through a session's jobs (newest first) instead of
+#: silently truncating: default page size, and the most one call returns.
+LIST_JOBS_DEFAULT_LIMIT = 10
+LIST_JOBS_MAX_LIMIT = 50
+
+
+def _page_arg(args: dict, key: str, default: int) -> int:
+    """A non-negative integer paging argument (ints or digit strings)."""
+    value = args.get(key, default) if isinstance(args, dict) else default
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{key} must be a non-negative integer")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    if not isinstance(value, int) or value < 0:
+        raise ValueError(f"{key} must be a non-negative integer")
+    return value
+
 
 def _new_chat_job_id(agent: Solvent) -> str:
     """Generate a server-owned chat job ID that does not overwrite an existing job."""
@@ -54,9 +75,26 @@ def _make_executor(agent: Solvent, session_id: str, live_search: bool, *, operat
                 }
             )
         if name == "list_jobs":
-            jobs = agent.t.list_jobs_for_session(session_id)[-10:]
+            try:
+                limit = _page_arg(args, "limit", LIST_JOBS_DEFAULT_LIMIT)
+                offset = _page_arg(args, "offset", 0)
+            except ValueError as exc:
+                return json.dumps({"error": str(exc)})
+            limit = max(1, min(limit, LIST_JOBS_MAX_LIMIT))
+            jobs, total = agent.t.page_jobs_for_session(session_id, limit=limit, offset=offset)
+            has_more = offset + len(jobs) < total
             return json.dumps(
-                [{"id": j["id"], "status": j.get("status"), "topic": j.get("topic")} for j in jobs]
+                {
+                    "jobs": [
+                        {"id": j["id"], "status": j.get("status"), "topic": j.get("topic")}
+                        for j in jobs
+                    ],
+                    "total": total,
+                    "offset": offset,
+                    "limit": limit,
+                    "has_more": has_more,
+                    "next_offset": offset + len(jobs) if has_more else None,
+                }
             )
         if name == "job_status":
             jid = args.get("job_id", "")
