@@ -15,6 +15,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 - `solvent backup` writes an owner-only archive of the treasury and webhook databases (online SQLite snapshots, consistent under live writes), config, policies, workspace and delivered briefs, with a manifest of row counts. `--keep` prunes old archives, `--list` lists them, `--verify` checks integrity against the manifest, and `--restore --into` unpacks into an empty directory. `docs/HETZNER.md` adds a daily systemd timer.
 
 ### Fixed
+- A deleted `spend_policy.json` no longer silently falls back to the built-in defaults (e.g. the $50 per-transaction cap), which could loosen an operator's tighter limits. Once a policy file has been loaded, a `.spend_policy.json.installed` marker is left beside it, and if the file goes missing every spend is denied with `policy_unavailable` ("policy missing"). Write `{}` to use the defaults on purpose. `SOLVENT_REQUIRE_SPEND_POLICY=1` requires a policy file even on a fresh install. `solvent doctor` fails its `spend_policy` check and `solvent guardrails` shows `SPENDS DENIED` while the policy is invalid or missing. Fresh installs that never had a policy file still use the documented defaults.
 - Docs and messages no longer say the OpenClaw app can use SOLVENT's pairing tokens, gateway password or discovery document. The app pairs with an OpenClaw Gateway.
 
 ### Removed

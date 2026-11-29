@@ -54,6 +54,7 @@ def gather(treasury: Treasury | None = None, policy: SpendPolicy | None = None) 
             "job_budget_cents": guard.policy.job_budget_cents,
             "approval_threshold_cents": guard.policy.approval_threshold_cents,
             "warnings": list(guard.policy.warnings),
+            "invalid_reason": guard.policy.invalid_reason,
         },
         "spent_24h_cents": spent_24h,
         "daily_headroom_cents": max(daily_cap - spent_24h, 0),
@@ -98,6 +99,11 @@ def format_guardrails(data: dict) -> str:
         f"({fmt(data['reserve_headroom_cents'])} spendable)",
         f"  Per-job budget       {_job_budget_label(policy.get('job_budget_cents'))}",
         f"  Human approval       {_approval_label(policy.get('approval_threshold_cents'))}",
+        *(
+            [f"  SPENDS DENIED        {policy['invalid_reason']}"]
+            if policy.get("invalid_reason")
+            else []
+        ),
         *[f"  WARNING              {w}" for w in policy.get("warnings", [])],
         "",
         "  Vendor exposure (rolling 24h)",
