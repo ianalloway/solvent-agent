@@ -15,6 +15,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 - `solvent backup` writes an owner-only archive of the treasury and webhook databases (online SQLite snapshots, consistent under live writes), config, policies, workspace and delivered briefs, with a manifest of row counts. `--keep` prunes old archives, `--list` lists them, `--verify` checks integrity against the manifest, and `--restore --into` unpacks into an empty directory. `docs/HETZNER.md` adds a daily systemd timer.
 
 ### Fixed
+- A denied spend now reports every spend-policy rule it breaks, not just the first. `Decision` gains `violations` (plus `rules`/`reasons`/`summary`), `as_dict()` and `spend_blocked` events carry `rules` and `violations`, and `GuardrailError` names every reason and exposes the decision. `rule`/`reason` are unchanged: still the first (primary) violation. The approval hook is still only asked when no hard rule is broken.
 - Docs and messages no longer say the OpenClaw app can use SOLVENT's pairing tokens, gateway password or discovery document. The app pairs with an OpenClaw Gateway.
 
 ### Removed
