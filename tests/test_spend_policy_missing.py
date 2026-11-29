@@ -128,3 +128,19 @@ def test_doctor_and_guardrails_report_show_the_missing_policy(tmp_path):
         data = gather(treasury, load_spend_policy(path))
         assert "policy missing" in data["policy"]["invalid_reason"]
         assert "SPENDS DENIED" in format_guardrails(data)
+
+
+def test_missing_policy_denial_is_listed_in_violations(tmp_path):
+    # Combines #181 (every violation is listed) with the fail-closed policy.
+    path = tmp_path / "spend_policy.json"
+    path.write_text("{}", encoding="utf-8")
+    load_spend_policy(path)
+    path.unlink()
+    guard = _guard(load_spend_policy(path))
+
+    decision = guard.evaluate(100_000, "shady-vendor")
+    assert decision.rules == ["policy_unavailable"]
+    assert decision.as_dict()["violations"][0]["rule"] == "policy_unavailable"
+    with pytest.raises(GuardrailError) as excinfo:
+        guard.check_spend(100, "nvidia-nemotron")
+    assert [v.rule for v in excinfo.value.violations] == ["policy_unavailable"]
