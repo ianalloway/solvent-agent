@@ -751,10 +751,13 @@ class StageRunner:
                                 memo=memo,
                                 rule=decision.rule,
                                 reason=decision.reason,
+                                rules=decision.rules,
+                                violations=[v.as_dict() for v in decision.violations],
                             )
                             raise GuardrailError(
                                 f"spend to {vendor} of {amount}c rejected by guardrails: "
-                                f"{decision.reason}"
+                                f"{decision.summary}",
+                                decision,
                             )
                         pay = self.stripe.pay_vendor(vendor, amount, memo, job_id=job_id)
                         self.t.spend(
