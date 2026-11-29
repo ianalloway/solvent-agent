@@ -349,7 +349,8 @@ def build_status_data(snapshot: dict, log: list[dict]) -> dict:
         elif st == "spend":
             msg = f"↳ Paid vendor <span class='vendor-badge'>{h(e['vendor'])}</span>: <span class='red-txt'>−{fmt(e['amount'])}</span> ({h(e['memo'])})"
         elif st == "spend_blocked":
-            _why = e.get("reason") or e.get("rule")
+            _all = [v.get("reason") for v in e.get("violations") or [] if isinstance(v, dict)]
+            _why = "; ".join(str(r) for r in _all if r) or e.get("reason") or e.get("rule")
             _why_txt = f" — {h(_why)}" if _why else ""
             msg = f"🛑 Spend BLOCKED by guardrail: {fmt(e['amount'])} to {h(e['vendor'])} ({h(e['memo'])}){_why_txt}"
         elif st == "counter_offer":
