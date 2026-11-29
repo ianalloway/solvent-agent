@@ -106,6 +106,11 @@ directory, move them into this resolved directory before upgrading.
 rolling window is used, per-vendor exposure against its cap, and every spend
 the policy blocked.
 
+A denied spend lists **every** rule it breaks, in priority order: the
+decision's `rule`/`reason` are the first (primary) violation, and
+`violations` (`rules` for just the ids) has all of them, so one blocked
+attempt shows everything that needs changing.
+
 ### Spending controls — per-job envelopes and human approval
 
 Two more rules sit on top of the daily, per-vendor and velocity limits. Both
