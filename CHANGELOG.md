@@ -16,6 +16,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ### Fixed
 - A denied spend now reports every spend-policy rule it breaks, not just the first. `Decision` gains `violations` (plus `rules`/`reasons`/`summary`), `as_dict()` and `spend_blocked` events carry `rules` and `violations`, and `GuardrailError` names every reason and exposes the decision. `rule`/`reason` are unchanged: still the first (primary) violation. The approval hook is still only asked when no hard rule is broken.
+- The chat `list_jobs` tool no longer silently stops at the 10 most recent jobs. It pages newest first with optional `limit` (default 10, max 50) and `offset`, and returns `{jobs, total, offset, limit, has_more, next_offset}` so the caller knows when older jobs exist.
 - Docs and messages no longer say the OpenClaw app can use SOLVENT's pairing tokens, gateway password or discovery document. The app pairs with an OpenClaw Gateway.
 
 ### Removed
