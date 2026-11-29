@@ -106,6 +106,35 @@ _SCALAR_LIMITS = (
 
 ENV_JOB_BUDGET = "SOLVENT_JOB_BUDGET_CENTS"
 ENV_APPROVAL_THRESHOLD = "SOLVENT_APPROVAL_THRESHOLD_CENTS"
+#: Set to 1/true/yes to require a policy file: a missing one denies every spend.
+ENV_REQUIRE_POLICY = "SOLVENT_REQUIRE_SPEND_POLICY"
+
+
+def policy_marker_path(policy_path: Path) -> Path:
+    """Marker recording that a policy file was installed next to ``policy_path``.
+
+    Once a policy file has been seen, its later disappearance means "deleted",
+    not "never configured", and the guard fails closed instead of falling
+    back to the built-in defaults.
+    """
+    return policy_path.with_name(f".{policy_path.name}.installed")
+
+
+def _mark_policy_installed(marker: Path, policy_path: Path) -> None:
+    if marker.exists():
+        return
+    try:
+        marker.write_text(
+            f"{policy_path.name} is installed here. If it goes missing, every spend is "
+            "denied. Delete this marker to go back to the built-in defaults.\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:  # read-only config dir: the file itself still applies
+        log.warning("spend policy: could not record %s (%s)", marker.name, exc)
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _env_cents(name: str) -> int | None:
@@ -151,7 +180,12 @@ def load_spend_policy(path: Path | None = None) -> SpendPolicy:
     not a JSON object, or has an invalid value for a known key makes the policy
     *invalid*: ``invalid_reason`` is set and every spend is denied with rule
     ``policy_unavailable`` (fail closed) instead of silently using defaults.
-    A missing file means "no overrides" and uses the built-in defaults.
+
+    A missing file means "no overrides" and uses the built-in defaults, but
+    only if no policy file was ever installed there. Loading a policy file
+    leaves a ``.spend_policy.json.installed`` marker beside it; if the file is
+    later deleted, or ``SOLVENT_REQUIRE_SPEND_POLICY`` is set, a missing file
+    is invalid ("policy missing") and every spend is denied.
 
     Environment variables may only *tighten* the job budget and the approval
     threshold. An env value that would loosen or disable either one is ignored
@@ -161,10 +195,26 @@ def load_spend_policy(path: Path | None = None) -> SpendPolicy:
     policy = SpendPolicy()
     default = SpendPolicy()
     override_path = path if path is not None else config_path("spend_policy.json")
+    marker = policy_marker_path(override_path)
     if override_path.exists() or override_path.is_symlink():
+        _mark_policy_installed(marker, override_path)
         _apply_policy_file(policy, override_path)
         if policy.invalid_reason:
             log.error("spend policy: %s; all spends will be denied", policy.invalid_reason)
+    elif marker.exists() or _env_flag(ENV_REQUIRE_POLICY):
+        # The operator installed a policy (or requires one) and it is gone.
+        # Running on the built-in defaults would silently swap their limits
+        # for ours (e.g. a $10 per-txn cap quietly becoming $50), so deny.
+        why = (
+            "was installed but is now missing"
+            if marker.exists()
+            else f"is missing and {ENV_REQUIRE_POLICY} is set"
+        )
+        policy.invalid_reason = (
+            f"{override_path.name}: policy missing ({why}); restore it, or write {{}} "
+            "to it to use the built-in defaults on purpose"
+        )
+        log.error("spend policy: %s; all spends will be denied", policy.invalid_reason)
 
     # Policy-file settings that loosen the built-in envelope are allowed, but visible.
     if policy.job_budget_cents == 0:
