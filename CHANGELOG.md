@@ -18,6 +18,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ### Changed
 - A spend above `approval_threshold_cents` now parks the paid job as `awaiting_approval` instead of failing it and refunding the customer. Its fulfilment is cached and every spend it still owes above the threshold is requested at once: approving resumes the job (the vendors are paid and the brief delivered, without redoing the model work), and denying refunds the customer through the usual failed-spend path. With a real treasury, the default approver now reads the operator's recorded decisions (still read-only, holding anything undecided).
+- Package metadata declares the license as an SPDX expression (`License-Expression: MIT`) and needs `setuptools>=77` to build. Installing is unaffected.
 
 ### Fixed
 - A denied spend now reports every spend-policy rule it breaks, not just the first. `Decision` gains `violations` (plus `rules`/`reasons`/`summary`), `as_dict()` and `spend_blocked` events carry `rules` and `violations`, and `GuardrailError` names every reason and exposes the decision. `rule`/`reason` are unchanged: still the first (primary) violation. The approval hook is still only asked when no hard rule is broken.
@@ -29,9 +30,6 @@ All notable changes to SOLVENT are recorded here. The format follows
 - `solvent backup --verify` and `--restore` report a malformed manifest as a problem instead of crashing with a traceback.
 - `solvent connect --install-skill` writes the skill atomically, so a running Gateway never reads a half-written `SKILL.md`, and `--force` replaces a symlink at the skill path instead of writing through it.
 - The `solvent doctor` install hint quotes `"solvent-agent[all]"`, which zsh otherwise treats as a glob.
-
-### Changed
-- Package metadata declares the license as an SPDX expression (`License-Expression: MIT`) and needs `setuptools>=77` to build. Installing is unaffected.
 
 ### Removed
 - The `gateway_password_enabled` config field, which nothing read. `SOLVENT_GATEWAY_PASSWORD` is the setting.

@@ -18,6 +18,7 @@
 /solvent/reconcile.py         @ianalloway
 /solvent/resource_budget.py   @ianalloway
 /solvent/intake.py            @ianalloway
+/solvent/approvals.py         @ianalloway
 /solvent/security.py          @ianalloway
 
 # Payment endpoints and webhooks
