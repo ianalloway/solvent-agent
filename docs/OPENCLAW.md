@@ -126,8 +126,9 @@ Then give SOLVENT's `serve` and `worker` these variables:
 | `SOLVENT_OPENCLAW_HOOKS_URL` | The Gateway's hooks base, e.g. `http://127.0.0.1:18789/hooks`. Plain http is accepted only to a loopback address; use https otherwise. |
 | `SOLVENT_OPENCLAW_HOOKS_TOKEN` | The `hooks.token` above. |
 | `SOLVENT_OPENCLAW_AGENT_ID` | Optional: the agent to notify (`main`), if the Gateway cannot pick one. |
-| `SOLVENT_OPENCLAW_NOTIFY` | Optional comma list of what to push. Default: `paid, delivered, failed, refunded, refund_pending, spend_held, delivery_review_required, alerts`. Empty pushes nothing. |
+| `SOLVENT_OPENCLAW_NOTIFY` | Optional comma list of what to push. Default: `paid, delivered, failed, refunded, refund_pending, spend_held, review_held, delivery_review_required, alerts, digest`. Empty pushes nothing. |
 | `SOLVENT_OPENCLAW_ALERTS_INTERVAL` | Seconds between health sweeps; default `900`, minimum `60`. |
+| `SOLVENT_OPENCLAW_DIGEST_AT` | When the daily digest goes out, `HH:MM` in the server's local time; default `08:00`, `off` to disable. |
 
 `solvent notify --test` sends a test message, and `solvent notify` shows the
 settings and the outbox. `solvent doctor` checks them too (`openclaw_push`).
@@ -135,12 +136,24 @@ settings and the outbox. `solvent doctor` checks them too (`openclaw_push`).
 What gets pushed:
 
 - **Jobs:** paid, delivered, refunded, or failed after payment, plus anything
-  waiting on you: a refund to review, a vendor spend held for approval, or a
-  delivery to review. Each is pushed once per job.
+  waiting on you: a refund to review, a paid job whose vendor spend needs your
+  approval, an order above the automatic limit, or a delivery to review. Each
+  is pushed once per job. The ones waiting on you say what to reply.
 - **Health:** the `solvent alerts` checks, swept by the worker. A check is
   pushed when it turns warn or critical, when it escalates and when it clears.
   A problem that persists is not repeated. `solvent alerts --notify openclaw`
   pushes a sweep's problems immediately, for cron.
+- **Daily digest:** once a day at `SOLVENT_OPENCLAW_DIGEST_AT` (default 08:00
+  server time): the last 24 hours' paid jobs and revenue, deliveries,
+  refunds, vendor spend, balance, runway, and anything waiting on you.
+  `solvent notify --digest` sends one now.
+
+Answer from the phone: ask your agent to approve or deny a job, for example
+"approve J1a2b3c4d". The skill relays `/approve <job>` or `/deny <job>` to
+SOLVENT, which needs the dashboard token. `/approvals` lists what is waiting.
+Approving a paid job's spend lets the worker pay its vendors and deliver;
+denying it refunds the customer. Approving an oversized order lets the worker
+quote it. See *Spending controls* in [COMMERCIAL_JUDGEMENT.md](COMMERCIAL_JUDGEMENT.md).
 
 Messages carry only what SOLVENT controls (job ids, amounts and alert
 summaries), never a customer's topic or email: OpenClaw treats wake text as a

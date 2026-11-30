@@ -145,9 +145,19 @@ class Gateway:
                     "Operator:",
                     "/status — treasury snapshot",
                     "/pair qr — mint a one-time pairing token (QR)",
+                    "/approvals — held spends and orders waiting on you",
+                    "/approve <job> — let a held spend or order through",
+                    "/deny <job> [reason] — refuse it (a paid job is refunded)",
                 ] + ops.help_lines()
             lines += ["", "Or chat naturally to commission a research brief."]
             return "\n".join(lines)
+
+        if cmd in ("/approvals", "/approve", "/deny"):
+            if not ops.is_operator(channel, external_id, chat_type=chat_type):
+                return "That command is operator-only."
+            from . import approvals
+
+            return approvals.chat(cmd, arg, self.agent.t, operator=f"{channel}:{external_id}")
 
         ops_answer = ops.handle(
             cmd,

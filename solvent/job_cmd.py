@@ -23,6 +23,7 @@ from datetime import datetime
 _STATUS_EMOJI = {
     "awaiting_payment": "⏳",
     "paid_pending_fulfill": "💳",
+    "awaiting_approval": "‖ ",
     "in_progress": "▶ ",
     "completed": "✓ ",
     "failed": "✗ ",

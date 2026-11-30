@@ -1,5 +1,5 @@
 """Treasury records beside the ledger: events, job metrics, checkouts, the
-operator push outbox and read-only lookups of retired Nano history.
+operator push outbox, spend approvals and read-only lookups of retired Nano history.
 
 Mixed into :class:`solvent.treasury.Treasury`; methods use its ``lock`` and
 ``_conn``. Import ``Treasury``, not these classes.
@@ -357,3 +357,63 @@ class _RecordsMixin:
                 "updated_at = excluded.updated_at",
                 (key, value, time.time()),
             )
+
+    # --- spend approvals (solvent.approvals) --------------------------------
+
+    def request_spend_approval(self, job_id: str, vendor: str, amount_cents: int) -> None:
+        """Record a pending request for a held spend.
+
+        A request already pending is refreshed. A decision already taken stands,
+        unless the spend grew past what was approved, which asks again.
+        """
+        now = time.time()
+        with self.lock(), self._conn() as conn, conn:
+            conn.execute(
+                "INSERT INTO spend_approvals (job_id, vendor, amount_cents, status, requested_at) "
+                "VALUES (?, ?, ?, 'pending', ?) "
+                "ON CONFLICT(job_id, vendor) DO UPDATE SET "
+                "amount_cents = excluded.amount_cents, status = 'pending', "
+                "requested_at = excluded.requested_at, decided_at = NULL, decided_by = NULL "
+                "WHERE spend_approvals.status = 'pending' "
+                "OR (spend_approvals.status = 'approved' "
+                "AND excluded.amount_cents > spend_approvals.amount_cents)",
+                (job_id, vendor, amount_cents, now),
+            )
+
+    def get_spend_approval(self, job_id: str, vendor: str) -> dict | None:
+        with self.lock(), self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM spend_approvals WHERE job_id = ? AND vendor = ?", (job_id, vendor)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def list_spend_approvals(self, status: str | None = None) -> list[dict]:
+        with self.lock(), self._conn() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM spend_approvals WHERE status = ? ORDER BY requested_at",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM spend_approvals ORDER BY requested_at"
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def decide_spend_approvals(self, job_id: str, status: str, operator: str) -> int:
+        """Approve or deny every pending request for a job; returns how many."""
+        if status not in ("approved", "denied"):
+            raise ValueError(f"invalid decision {status!r}")
+        with self.lock(), self._conn() as conn, conn:
+            cur = conn.execute(
+                "UPDATE spend_approvals SET status = ?, decided_at = ?, decided_by = ? "
+                "WHERE job_id = ? AND status = 'pending'",
+                (status, time.time(), operator, job_id),
+            )
+            return cur.rowcount
+
+    def count_events(self, stage: str, since: float) -> int:
+        with self.lock(), self._conn() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM events WHERE stage = ? AND ts >= ?", (stage, since)
+            ).fetchone()[0]

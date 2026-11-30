@@ -243,10 +243,41 @@ def check_vendor_exposure(t: Treasury) -> Alert:
     return Alert("vendor_exposure", OK, f"highest vendor exposure {used}% of cap")
 
 
+#: Hours before an unanswered approval is worth a reminder, and before a paid
+#: customer's wait on one becomes critical.
+APPROVAL_WARN_HOURS = 1.0
+APPROVAL_CRITICAL_HOURS = STUCK_JOB_CRITICAL_HOURS
+
+
+def check_approvals(t: Treasury, *, now: float | None = None) -> Alert:
+    """Held spends and oversized orders the operator has not answered."""
+    from .approvals import pending
+
+    stamp = now if now is not None else time.time()
+    rows = pending(t)
+    if not rows:
+        return Alert("approvals", OK, "nothing waiting on you")
+    ages = {row["job_id"]: (stamp - float(row["since"] or stamp)) / 3_600 for row in rows}
+    late = [row for row in rows if ages[row["job_id"]] >= APPROVAL_WARN_HOURS]
+    names = ", ".join(row["job_id"] for row in rows[:5])
+    if not late:
+        return Alert("approvals", OK, f"{len(rows)} waiting on you: {names}")
+    paid_overdue = any(
+        row["kind"] == "spend" and ages[row["job_id"]] >= APPROVAL_CRITICAL_HOURS for row in late
+    )
+    return Alert(
+        "approvals",
+        CRITICAL if paid_overdue else WARN,
+        f"{len(rows)} waiting on your approval: {names}",
+        "Run `solvent approvals`, or reply /approve <job> or /deny <job> in chat.",
+    )
+
+
 #: Every check, in report order.
 CHECKS: tuple[tuple[str, Callable[[Treasury], Alert]], ...] = (
     ("cash", check_cash),
     ("stuck_jobs", check_stuck_jobs),
+    ("approvals", check_approvals),
     ("spend_headroom", check_spend_headroom),
     ("vendor_exposure", check_vendor_exposure),
     ("blocked_spends", check_blocked_spends),

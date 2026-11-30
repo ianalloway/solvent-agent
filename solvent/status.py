@@ -21,6 +21,7 @@ _STATUS_LABELS = {
     "in_progress": "running",
     "awaiting_payment": "awaiting payment",
     "paid_pending_fulfill": "paid/fulfilling",
+    "awaiting_approval": "awaiting approval",
 }
 
 _MARK = {
@@ -29,6 +30,7 @@ _MARK = {
     "running": "▶",
     "awaiting payment": "…",
     "paid/fulfilling": "▶",
+    "awaiting approval": "‖",
 }
 
 

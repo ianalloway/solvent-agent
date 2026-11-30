@@ -10,7 +10,7 @@ from dataclasses import asdict
 from typing import Any
 
 from . import delivery
-from .guardrails import Guardrails
+from .guardrails import AWAITING_APPROVAL, Guardrails
 from .intake import decline_reason, screen_job
 from .products import UnknownProduct, apply_product
 from .observability import log_event
@@ -293,6 +293,9 @@ class StageRunner(_PaymentStagesMixin, _FulfillStagesMixin):
                 job_pnl=self.t.job_pnl_cents(job_id),
                 balance=self.t.balance_cents(),
             )
+        # Parked on a held spend: only an operator decision moves it on.
+        if status == AWAITING_APPROVAL:
+            return self._emit(stage=AWAITING_APPROVAL, job_id=job_id)
         payload = row.get("job_payload_json")
         if isinstance(payload, str):
             job = json.loads(payload)
