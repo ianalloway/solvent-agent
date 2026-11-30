@@ -532,6 +532,26 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
                 ).fetchall()
                 return [dict(row) for row in rows]
 
+    def page_jobs_for_session(
+        self, session_id: str, *, limit: int, offset: int = 0
+    ) -> tuple[list[dict], int]:
+        """One page of a session's jobs, newest first, plus the session's total.
+
+        ``limit``/``offset`` are applied in SQL; both must be non-negative ints.
+        """
+        if limit < 0 or offset < 0:
+            raise ValueError("limit and offset must be non-negative")
+        with self.lock(), self._conn() as conn:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE job_owner_session_id = ?", (session_id,)
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE job_owner_session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                (session_id, limit, offset),
+            ).fetchall()
+            return [dict(row) for row in rows], int(total)
+
     def get_job_for_session(self, job_id: str, session_id: str) -> dict | None:
         with self.lock():
             with self._conn() as conn:

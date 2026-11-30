@@ -42,9 +42,13 @@ BUSINESS_TOOL_REGISTRY: dict[str, dict] = {
         "parameters": {},
     },
     "list_jobs": {
-        "description": "List recent jobs and statuses",
+        "description": (
+            "List your jobs and statuses, newest first. Optional limit (default 10, "
+            "max 50) and offset; when has_more is true, call again with "
+            "offset=next_offset for older jobs"
+        ),
         "category": "business",
-        "parameters": {},
+        "parameters": {"limit": "integer", "offset": "integer"},
     },
     "job_status": {
         "description": "Status and metrics for one job",

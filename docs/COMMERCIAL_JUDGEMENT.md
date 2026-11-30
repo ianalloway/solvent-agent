@@ -60,8 +60,9 @@ The guardrails gained two rules that shape the distribution of spend:
 | **Spend velocity** | a fulfilment loop that starts paying in a tight cycle, long before it drains the treasury |
 
 Limits are operator-tunable without touching code, via
-`.solvent/spend_policy.json` (a malformed file is ignored rather than allowed
-to widen the policy):
+`.solvent/spend_policy.json`. A file that is present but unreadable or invalid
+denies every spend (`policy_unavailable`) rather than falling back to
+defaults:
 
 ```json
 {
@@ -72,6 +73,29 @@ to widen the policy):
 }
 ```
 
+With no policy file, SOLVENT uses its built-in defaults:
+
+| Setting | Default |
+|---|---|
+| `max_txn_cents` | 5000 ($50 per payment) |
+| `daily_budget_cents` | 25000 ($250 per rolling 24h) |
+| `per_vendor_daily_cents` | 10000 ($100 per vendor per 24h) |
+| `max_txns_per_hour` | 60 |
+| `min_reserve_cents` | 2000 ($20 cash floor) |
+| `job_budget_cents` | 15000 ($150 per job) |
+| `approval_threshold_cents` | off |
+
+Those defaults apply only to an install that has **never** had a policy
+file. The first time SOLVENT loads `spend_policy.json` it leaves a
+`.spend_policy.json.installed` marker beside it. If the policy file later
+goes missing (deleted, a bad deploy, a failed restore), every spend is denied
+with `policy_unavailable` ("policy missing") instead of quietly swapping your
+limits for the defaults. Restore the file to recover. To use the defaults on
+purpose, write `{}` to it, or delete the marker as well. Set
+`SOLVENT_REQUIRE_SPEND_POLICY=1` to require a policy file even on a fresh
+install. `solvent doctor` and `solvent guardrails` show when spends are being
+denied this way.
+
 The `.solvent` configuration directory is inside the resolved runtime home:
 the source checkout by default, or `$SOLVENT_HOME` when set. Run
 `solvent guardrails` or `solvent doctor` to see the active spend-policy path.
@@ -81,6 +105,11 @@ directory, move them into this resolved directory before upgrading.
 `python3 -m solvent guardrails` prints the policy in force, how much of each
 rolling window is used, per-vendor exposure against its cap, and every spend
 the policy blocked.
+
+A denied spend lists **every** rule it breaks, in priority order: the
+decision's `rule`/`reason` are the first (primary) violation, and
+`violations` (`rules` for just the ids) has all of them, so one blocked
+attempt shows everything that needs changing.
 
 ### Spending controls — per-job envelopes and human approval
 

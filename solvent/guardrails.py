@@ -106,6 +106,35 @@ _SCALAR_LIMITS = (
 
 ENV_JOB_BUDGET = "SOLVENT_JOB_BUDGET_CENTS"
 ENV_APPROVAL_THRESHOLD = "SOLVENT_APPROVAL_THRESHOLD_CENTS"
+#: Set to 1/true/yes to require a policy file: a missing one denies every spend.
+ENV_REQUIRE_POLICY = "SOLVENT_REQUIRE_SPEND_POLICY"
+
+
+def policy_marker_path(policy_path: Path) -> Path:
+    """Marker recording that a policy file was installed next to ``policy_path``.
+
+    Once a policy file has been seen, its later disappearance means "deleted",
+    not "never configured", and the guard fails closed instead of falling
+    back to the built-in defaults.
+    """
+    return policy_path.with_name(f".{policy_path.name}.installed")
+
+
+def _mark_policy_installed(marker: Path, policy_path: Path) -> None:
+    if marker.exists():
+        return
+    try:
+        marker.write_text(
+            f"{policy_path.name} is installed here. If it goes missing, every spend is "
+            "denied. Delete this marker to go back to the built-in defaults.\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:  # read-only config dir: the file itself still applies
+        log.warning("spend policy: could not record %s (%s)", marker.name, exc)
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _env_cents(name: str) -> int | None:
@@ -151,7 +180,12 @@ def load_spend_policy(path: Path | None = None) -> SpendPolicy:
     not a JSON object, or has an invalid value for a known key makes the policy
     *invalid*: ``invalid_reason`` is set and every spend is denied with rule
     ``policy_unavailable`` (fail closed) instead of silently using defaults.
-    A missing file means "no overrides" and uses the built-in defaults.
+
+    A missing file means "no overrides" and uses the built-in defaults, but
+    only if no policy file was ever installed there. Loading a policy file
+    leaves a ``.spend_policy.json.installed`` marker beside it; if the file is
+    later deleted, or ``SOLVENT_REQUIRE_SPEND_POLICY`` is set, a missing file
+    is invalid ("policy missing") and every spend is denied.
 
     Environment variables may only *tighten* the job budget and the approval
     threshold. An env value that would loosen or disable either one is ignored
@@ -161,10 +195,26 @@ def load_spend_policy(path: Path | None = None) -> SpendPolicy:
     policy = SpendPolicy()
     default = SpendPolicy()
     override_path = path if path is not None else config_path("spend_policy.json")
+    marker = policy_marker_path(override_path)
     if override_path.exists() or override_path.is_symlink():
+        _mark_policy_installed(marker, override_path)
         _apply_policy_file(policy, override_path)
         if policy.invalid_reason:
             log.error("spend policy: %s; all spends will be denied", policy.invalid_reason)
+    elif marker.exists() or _env_flag(ENV_REQUIRE_POLICY):
+        # The operator installed a policy (or requires one) and it is gone.
+        # Running on the built-in defaults would silently swap their limits
+        # for ours (e.g. a $10 per-txn cap quietly becoming $50), so deny.
+        why = (
+            "was installed but is now missing"
+            if marker.exists()
+            else f"is missing and {ENV_REQUIRE_POLICY} is set"
+        )
+        policy.invalid_reason = (
+            f"{override_path.name}: policy missing ({why}); restore it, or write {{}} "
+            "to it to use the built-in defaults on purpose"
+        )
+        log.error("spend policy: %s; all spends will be denied", policy.invalid_reason)
 
     # Policy-file settings that loosen the built-in envelope are allowed, but visible.
     if policy.job_budget_cents == 0:
@@ -282,7 +332,30 @@ NO_SPEND_JOB_STATUSES = frozenset({"cancelled", "expired"})
 
 
 class GuardrailError(Exception):
-    """Raised when an outbound spend request violates the spend policy."""
+    """Raised when an outbound spend request violates the spend policy.
+
+    ``decision`` is the denying :class:`Decision` when one is available, so
+    callers can read every violated rule (``decision.violations``).
+    """
+
+    def __init__(self, message: str = "", decision: Decision | None = None) -> None:
+        super().__init__(message)
+        self.decision = decision
+
+    @property
+    def violations(self) -> list[Violation]:
+        return list(self.decision.violations) if self.decision else []
+
+
+@dataclass(frozen=True)
+class Violation:
+    """One spend-policy rule a proposed spend breaks."""
+
+    rule: str
+    reason: str
+
+    def as_dict(self) -> dict:
+        return {"rule": self.rule, "reason": self.reason}
 
 
 @dataclass
@@ -307,6 +380,30 @@ class Decision:
     job_id: str | None = None
     job_spent_cents: int = 0
     pending_approval: bool = False
+    # Every rule the spend violates, in priority order. ``rule``/``reason``
+    # stay the first (primary) violation for backward compatibility.
+    violations: list[Violation] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        # Decisions denied before the rule pass (bad amount type, invalid
+        # policy, unreadable state) still carry their one violation.
+        if not self.allowed and not self.violations and self.rule:
+            self.violations = [Violation(self.rule, self.reason)]
+
+    @property
+    def rules(self) -> list[str]:
+        """Rule ids of every violation, primary first."""
+        return [v.rule for v in self.violations]
+
+    @property
+    def reasons(self) -> list[str]:
+        """Human-readable reasons of every violation, primary first."""
+        return [v.reason for v in self.violations]
+
+    @property
+    def summary(self) -> str:
+        """Every violation reason joined with "; " (just ``reason`` if one)."""
+        return "; ".join(self.reasons) if self.violations else self.reason
 
     def as_dict(self) -> dict:
         return {
@@ -322,6 +419,8 @@ class Decision:
             "job_id": self.job_id,
             "job_spent_cents": self.job_spent_cents,
             "pending_approval": self.pending_approval,
+            "rules": self.rules,
+            "violations": [v.as_dict() for v in self.violations],
         }
 
 
@@ -361,7 +460,7 @@ class Guardrails:
                     self.t.upsert_metrics(
                         job_id, block_rule=decision.rule, block_reason=decision.reason
                     )
-                raise GuardrailError(decision.reason)
+                raise GuardrailError(decision.summary, decision)
             return self.t.reserve_spend(amount, vendor, memo, job_id)
 
     def _job_spent(self, job_id: str | None) -> int:
@@ -455,8 +554,10 @@ class Guardrails:
     ) -> Decision:
         """Evaluate a proposed spend against every policy rule.
 
-        Rules are checked in priority order and the *first* violation is
-        returned. The treasury is read once so the decision reflects a single
+        Every hard rule is checked in priority order. The first violation is
+        the decision's primary ``rule``/``reason``; ``violations`` lists all of
+        them (``rules``/``reasons`` give just the ids/texts). The approval hook
+        is consulted only when no hard rule is violated. The treasury is read once so the decision reflects a single
         consistent snapshot. Returns a :class:`Decision` either way (never
         raises); use :meth:`check_spend` for the raising variant.
         """
@@ -513,77 +614,72 @@ class Guardrails:
             "txns_last_hour": txns_last_hour,
         }
 
+        # Every hard rule is checked and every violation is recorded, in
+        # priority order, so an operator fixing a block sees all of them at
+        # once instead of clearing one rule only to hit the next. The first
+        # violation stays the primary ``rule``/``reason`` for compatibility.
+        violations: list[Violation] = []
+
+        def violate(rule: str, reason: str) -> None:
+            violations.append(Violation(rule, reason))
+
         # Amount is always positive; kind carries the sign on the ledger. A
         # zero/negative "spend" would silently *credit* the treasury if booked,
         # so reject it before any other rule can approve it.
         if amount_cents <= 0:
-            return Decision(
-                False,
-                "positive_amount",
-                f"amount must be positive, got {amount_cents}c",
-                **ctx,
-            )
+            violate("positive_amount", f"amount must be positive, got {amount_cents}c")
 
         if job_status in NO_SPEND_JOB_STATUSES:
-            return Decision(
-                False,
+            violate(
                 "job_terminal",
                 f"job '{job_id}' is {job_status}; refusing to book spend against it",
-                **ctx,
             )
 
         if vendor not in self.policy.vendor_allowlist:
-            return Decision(False, "vendor_allowlist", f"vendor '{vendor}' not on allowlist", **ctx)
+            violate("vendor_allowlist", f"vendor '{vendor}' not on allowlist")
 
         if amount_cents > self.policy.max_txn_cents:
-            return Decision(
-                False,
+            violate(
                 "max_txn_cap",
                 f"txn {amount_cents}c exceeds per-transaction cap {self.policy.max_txn_cents}c",
-                **ctx,
             )
 
         if spent_24h + amount_cents > self.policy.daily_budget_cents:
-            return Decision(False, "daily_budget", "would exceed 24h spend budget", **ctx)
+            violate("daily_budget", "would exceed 24h spend budget")
 
         vendor_cap = self.policy.vendor_daily_cap_cents(vendor)
         if vendor_spent_24h + amount_cents > vendor_cap:
-            return Decision(
-                False,
+            violate(
                 "vendor_daily_budget",
                 f"would exceed 24h budget of {vendor_cap}c for vendor '{vendor}'",
-                **ctx,
             )
 
         if txns_last_hour >= self.policy.max_txns_per_hour:
-            return Decision(
-                False,
+            violate(
                 "spend_velocity",
                 f"{txns_last_hour} payments in the last hour reaches the cap "
                 f"of {self.policy.max_txns_per_hour}/h",
-                **ctx,
             )
 
         if balance - amount_cents < self.policy.min_reserve_cents:
-            return Decision(False, "min_reserve", "would breach minimum cash reserve", **ctx)
+            violate("min_reserve", "would breach minimum cash reserve")
 
         if projected_job_margin_cents is not None and projected_job_margin_cents <= 0:
-            return Decision(
-                False,
-                "roi",
-                "job projected to be unprofitable; refusing to spend",
-                **ctx,
-            )
+            violate("roi", "job projected to be unprofitable; refusing to spend")
 
         budget = self.policy.job_budget_cents
         if budget > 0 and job_spent + amount_cents > budget:
-            return Decision(
-                False,
+            violate(
                 "job_budget",
-                f"job '{job_id if job_id is not None else UNSCOPED_JOB}' budget exhausted: {job_spent}c spent + {amount_cents}c "
-                f"would exceed its {budget}c envelope",
-                **ctx,
+                f"job '{job_id if job_id is not None else UNSCOPED_JOB}' budget exhausted: "
+                f"{job_spent}c spent + {amount_cents}c would exceed its {budget}c envelope",
             )
+
+        if violations:
+            # A hard-rule denial never reaches the human approver: approval
+            # cannot override these rules, so there is nothing to ask about.
+            first = violations[0]
+            return Decision(False, first.rule, first.reason, violations=violations, **ctx)
 
         threshold = self.policy.approval_threshold_cents
         if threshold is not None and amount_cents > threshold:
@@ -593,19 +689,25 @@ class Guardrails:
             except Exception:  # a broken approver must fail closed
                 verdict = "held"
             if verdict == "denied":
+                reason = f"spend of {amount_cents}c denied by human approver"
                 return Decision(
                     False,
                     "approval_denied",
-                    f"spend of {amount_cents}c denied by human approver",
+                    reason,
+                    violations=[Violation("approval_denied", reason)],
                     **ctx,
                 )
             if verdict != "approved":
+                reason = (
+                    f"spend of {amount_cents}c is above the {threshold}c approval "
+                    "threshold; held pending human approval"
+                )
                 return Decision(
                     False,
                     "approval_pending",
-                    f"spend of {amount_cents}c is above the {threshold}c approval "
-                    "threshold; held pending human approval",
+                    reason,
                     pending_approval=True,
+                    violations=[Violation("approval_pending", reason)],
                     **ctx,
                 )
 
@@ -630,7 +732,7 @@ class Guardrails:
         """
         decision = self.evaluate(amount_cents, vendor, projected_job_margin_cents, job_id=job_id)
         if not decision.allowed:
-            raise GuardrailError(decision.reason)
+            raise GuardrailError(decision.summary, decision)
 
     def approve(
         self,

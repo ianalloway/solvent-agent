@@ -52,11 +52,17 @@ def run_checks() -> list[dict]:
     ddir = data_dir()
     add("data_home", os.access(ddir, os.W_OK), f"{home}  (set SOLVENT_HOME to relocate)")
     policy_path = config_path("spend_policy.json")
-    add(
-        "spend_policy",
-        True,
-        f"{policy_path} ({'override' if policy_path.is_file() else 'built-in defaults'})",
-    )
+    from .guardrails import load_spend_policy
+
+    loaded = load_spend_policy(policy_path)
+    if loaded.invalid_reason:
+        add("spend_policy", False, f"{policy_path} (spends denied: {loaded.invalid_reason})")
+    else:
+        add(
+            "spend_policy",
+            True,
+            f"{policy_path} ({'override' if policy_path.is_file() else 'built-in defaults'})",
+        )
 
     available = [f"{label} {'✓' if _module_available(mod) else '✗'}" for label, mod, _ in _EXTRAS]
     add("optional_extras", True, ", ".join(available))
