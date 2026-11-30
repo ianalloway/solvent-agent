@@ -19,6 +19,14 @@ All notable changes to SOLVENT are recorded here. The format follows
 - The chat `list_jobs` tool no longer silently stops at the 10 most recent jobs. It pages newest first with optional `limit` (default 10, max 50) and `offset`, and returns `{jobs, total, offset, limit, has_more, next_offset}` so the caller knows when older jobs exist.
 - A deleted `spend_policy.json` no longer silently falls back to the built-in defaults (e.g. the $50 per-transaction cap), which could loosen an operator's tighter limits. Once a policy file has been loaded, a `.spend_policy.json.installed` marker is left beside it, and if the file goes missing every spend is denied with `policy_unavailable` ("policy missing"). Write `{}` to use the defaults on purpose. `SOLVENT_REQUIRE_SPEND_POLICY=1` requires a policy file even on a fresh install. `solvent doctor` fails its `spend_policy` check and `solvent guardrails` shows `SPENDS DENIED` while the policy is invalid or missing. Fresh installs that never had a policy file still use the documented defaults.
 - Docs and messages no longer say the OpenClaw app can use SOLVENT's pairing tokens, gateway password or discovery document. The app pairs with an OpenClaw Gateway.
+- A Stripe webhook that is validly signed but malformed (a `data.object` that is not an object, or a job reference that is not a string) is acknowledged and ignored instead of failing with a 500, which Stripe would retry for days. It books nothing.
+- The chat `list_jobs` tool rejects a `limit` or `offset` above 1,000,000,000 as a tool error. A larger value overflowed SQLite and failed the whole chat turn.
+- `solvent backup --verify` and `--restore` report a malformed manifest as a problem instead of crashing with a traceback.
+- `solvent connect --install-skill` writes the skill atomically, so a running Gateway never reads a half-written `SKILL.md`, and `--force` replaces a symlink at the skill path instead of writing through it.
+- The `solvent doctor` install hint quotes `"solvent-agent[all]"`, which zsh otherwise treats as a glob.
+
+### Changed
+- Package metadata declares the license as an SPDX expression (`License-Expression: MIT`) and needs `setuptools>=77` to build. Installing is unaffected.
 
 ### Removed
 - The `gateway_password_enabled` config field, which nothing read. `SOLVENT_GATEWAY_PASSWORD` is the setting.
