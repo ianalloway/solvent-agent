@@ -22,6 +22,9 @@ the customer. Reach it over HTTP at `$SOLVENT_URL` with `curl`, run through your
 - Money moves only when a customer pays a checkout link SOLVENT returned. Never
   say a brief is paid or delivered until its job status says so.
 - Confirm topic, budget and customer email with the user before ordering.
+- Send `/approve` or `/deny` only when the user explicitly asks for that job id.
+  Approving spends SOLVENT's money or admits an order above the automatic
+  limit; denying a paid job refunds its customer.
 
 ## Check SOLVENT is up
 
@@ -51,6 +54,8 @@ understands plain language and these commands:
 - `/jobs`: recent jobs from this conversation
 - `/funnel`, `/customers`, `/capacity`, `/alerts`, `/products`, `/quality`,
   `/review`, `/costs`, `/turnaround`: business reports
+- `/approvals`: held vendor spends and oversized orders waiting on the user
+- `/approve <job id>` and `/deny <job id> [reason]`: decide one of them
 
 A `403` means the token is missing or wrong; the public calls below still work.
 

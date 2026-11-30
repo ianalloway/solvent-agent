@@ -39,7 +39,13 @@ from .treasury import Treasury, fmt
 COMPLETED = ("completed",)
 
 #: Statuses that mean the job is still live.
-OPEN_STATUSES = ("pending_quote", "awaiting_payment", "paid_pending_fulfill", "in_progress")
+OPEN_STATUSES = (
+    "pending_quote",
+    "awaiting_payment",
+    "paid_pending_fulfill",
+    "in_progress",
+    "awaiting_approval",
+)
 
 _PERIOD_RE = re.compile(r"^(\d+)([dwmh])$")
 _UNIT_SECONDS = {"h": 3_600, "d": 86_400, "w": 604_800, "m": 2_592_000}

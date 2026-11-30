@@ -218,6 +218,18 @@ class _SchemaMixin:
                     )
                 """)
             conn.execute("""
+                    CREATE TABLE IF NOT EXISTS spend_approvals (
+                        job_id TEXT NOT NULL,
+                        vendor TEXT NOT NULL,
+                        amount_cents INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        requested_at REAL NOT NULL,
+                        decided_at REAL,
+                        decided_by TEXT,
+                        PRIMARY KEY (job_id, vendor)
+                    )
+                """)
+            conn.execute("""
                     CREATE TABLE IF NOT EXISTS push_state (
                         key TEXT PRIMARY KEY,
                         value TEXT NOT NULL,

@@ -73,6 +73,7 @@ solvent/
   intake.py            commercial screen on inbound jobs (`solvent intake`)
   capacity.py          throughput ceiling and binding rule (`solvent capacity`)
   alerts.py            health sweep with exit codes (`solvent alerts`)
+  approvals.py         held spends and oversized orders: approve / deny (`solvent approvals`)
   products.py          the price list (`solvent products`)
   quality.py           deliverable quality gate (`solvent quality`)
   review.py            operator approval queue (`solvent review`)

@@ -31,6 +31,8 @@ HOOKS_TOKEN_ENV = "SOLVENT_OPENCLAW_HOOKS_TOKEN"
 AGENT_ID_ENV = "SOLVENT_OPENCLAW_AGENT_ID"
 EVENTS_ENV = "SOLVENT_OPENCLAW_NOTIFY"
 ALERTS_INTERVAL_ENV = "SOLVENT_OPENCLAW_ALERTS_INTERVAL"
+DIGEST_AT_ENV = "SOLVENT_OPENCLAW_DIGEST_AT"
+DEFAULT_DIGEST_AT = "08:00"
 
 #: Pushed unless SOLVENT_OPENCLAW_NOTIFY says otherwise: money moving, and
 #: anything waiting on the operator. Declines are routine and stay out.
@@ -41,8 +43,10 @@ DEFAULT_EVENTS = (
     "refunded",
     "refund_pending",
     "spend_held",
+    "review_held",
     "delivery_review_required",
     "alerts",
+    "digest",
 )
 
 MAX_ATTEMPTS = 8
@@ -121,28 +125,50 @@ def _text(body: str) -> str:
     return text if len(text) <= MAX_TEXT_CHARS else text[: MAX_TEXT_CHARS - 1] + "…"
 
 
-def job_message(event: Mapping) -> tuple[str, str] | None:
-    """``(kind, text)`` for a job event the operator should hear about, else None."""
+def _money(cents) -> str:
+    if isinstance(cents, int) and not isinstance(cents, bool) and cents > 0:
+        return f" ({fmt(cents)})"
+    return ""
+
+
+def _is_review_hold(event: Mapping) -> bool:
+    """An intake decline that waits on the operator (an order above the automatic limit)."""
+    from .approvals import REVIEW_RULE
+    from .intake import REASON_PREFIX
+
+    reason = str(event.get("reason") or "")
+    if event.get("stage") != "declined" or not reason.startswith(f"{REASON_PREFIX}:"):
+        return False
+    return reason.split(":", 1)[1].split("—", 1)[0].strip() == REVIEW_RULE
+
+
+def job_message(event: Mapping, job: Mapping | None = None) -> tuple[str, str] | None:
+    """``(kind, text)`` for a job event the operator should hear about, else None.
+
+    ``job`` is the job's row, read only for an order held for review (its budget).
+    """
     job_id = str(event.get("job_id") or "")
     if not _JOB_ID.fullmatch(job_id):
         return None
     stage = event.get("stage")
-    amount = event.get("amount")
-    money = (
-        f" ({fmt(amount)})"
-        if isinstance(amount, int) and not isinstance(amount, bool) and amount > 0
-        else ""
-    )
+    money = _money(event.get("amount"))
     show = f"see `solvent jobs show {job_id}`"
+    reply = f"reply /approve {job_id} or /deny {job_id}"
     if stage == "booked" and event.get("status") == "failed":
         return "failed", f"job {job_id} failed after payment; {show}."
+    if _is_review_hold(event):
+        budget = _money((job or {}).get("budget_cents"))
+        return (
+            "review_held",
+            f"order {job_id}{budget} is above the automatic limit and waits for your review; {reply}.",
+        )
     messages = {
         "paid": f"job {job_id} was paid{money}; fulfilment is starting.",
         "delivered": f"the brief for job {job_id} was delivered to the customer.",
         "refunded": f"job {job_id} was refunded{money}.",
         "refund_pending": f"job {job_id} has a refund waiting for review; see `solvent reconcile`.",
-        "spend_held": f"a vendor spend{money} for job {job_id} is held for approval; "
-        "see `solvent guardrails`.",
+        "spend_held": f"paid job {job_id} is waiting for you to approve its vendor spend"
+        f"{_money(event.get('pending_cents')) or money}; {reply}.",
         "delivery_review_required": f"the delivery of job {job_id} needs review; {show}.",
     }
     if stage not in messages:
@@ -157,11 +183,16 @@ def publish_job_event(
     env = os.environ if env is None else env
     if sink(env) is None:
         return False
-    message = job_message(event)
+    job = treasury.get_job(str(event.get("job_id"))) if _is_review_hold(event) else None
+    message = job_message(event, job)
     if message is None or message[0] not in enabled_events(env):
         return False
     kind, text = message
-    return treasury.enqueue_push(_text(text), dedupe_key=f"{kind}:{event['job_id']}")
+    key = f"{kind}:{event['job_id']}"
+    if kind == "spend_held":
+        # A later hold on the same job (a spend that grew) is news again.
+        key += f":{event.get('pending_cents') or event.get('amount') or ''}"
+    return treasury.enqueue_push(_text(text), dedupe_key=key)
 
 
 def _alert_text(alert) -> str:
@@ -276,13 +307,55 @@ def deliver_due(
     return {"sent": sent, "failed": failed}
 
 
-class Pump:
-    """The worker's push duty each pass: sweep alerts on an interval, deliver what is due."""
+def digest_time(env: Mapping[str, str] | None = None) -> tuple[int, int] | None:
+    """When the daily digest goes out, in the server's local time; None when off or invalid."""
+    env = os.environ if env is None else env
+    raw = env.get(DIGEST_AT_ENV, DEFAULT_DIGEST_AT).strip().lower()
+    match = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw)
+    return (int(match[1]), int(match[2])) if match else None
 
-    def __init__(self, env: Mapping[str, str] | None = None, clock=time.monotonic):
+
+def digest_text(treasury: Treasury, now: float | None = None) -> str:
+    """The last 24 hours of business in one message: counts and amounts only."""
+    from .approvals import pending
+    from .finance import runway
+    from .guardrails import load_spend_policy
+    from .treasury import REFUND_VENDOR
+
+    now = time.time() if now is None else now
+    since = now - 86_400
+    recent = [e for e in treasury.entries if e.ts >= since]
+    revenue = [e for e in recent if e.kind == "revenue"]
+    refunds = [e for e in recent if e.kind == "expense" and e.vendor == REFUND_VENDOR]
+    spend = sum(e.amount_cents for e in recent if e.kind == "expense" and e.vendor != REFUND_VENDOR)
+    paid_jobs = len({e.job_id for e in revenue})
+    text = (
+        f"daily digest. Last 24h: {paid_jobs} paid ({fmt(sum(e.amount_cents for e in revenue))}), "
+        f"{treasury.count_events('delivered', since)} delivered, "
+        f"{len(refunds)} refunded ({fmt(sum(e.amount_cents for e in refunds))}), "
+        f"vendor spend {fmt(spend)}. Balance {fmt(treasury.balance_cents())}"
+    )
+    state = runway(treasury.entries, reserve_cents=load_spend_policy().min_reserve_cents)
+    if state.get("status") == "burning" and state.get("runway_days") is not None:
+        text += f", {state['runway_days']} days of runway"
+    elif state.get("status") == "cashflow_positive":
+        text += ", cash flow positive"
+    waiting = len(pending(treasury))
+    text += (
+        f". {waiting} waiting on you: reply /approvals." if waiting else ". Nothing waiting on you."
+    )
+    return text
+
+
+class Pump:
+    """The worker's push duty each pass: alerts on an interval, the daily digest, delivery."""
+
+    def __init__(self, env: Mapping[str, str] | None = None, clock=time.monotonic, wall=time.time):
         self.env = env
         self.clock = clock
+        self.wall = wall
         self._last_alerts: float | None = None
+        self._digest_day: str | None = None
 
     def tick(self, treasury: Treasury) -> dict:
         if sink(self.env) is None:
@@ -293,7 +366,22 @@ class Pump:
             from .alerts import run_checks
 
             publish_alert_changes(treasury, run_checks(treasury), self.env)
+        self._digest(treasury)
         return deliver_due(treasury, self.env)
+
+    def _digest(self, treasury: Treasury) -> None:
+        when = digest_time(self.env)
+        if when is None or "digest" not in enabled_events(self.env):
+            return
+        stamp = self.wall()
+        local = time.localtime(stamp)
+        today = time.strftime("%Y-%m-%d", local)
+        if self._digest_day == today or (local.tm_hour, local.tm_min) < when:
+            return
+        if treasury.get_push_state("digest:last") != today:
+            treasury.enqueue_push(_text(digest_text(treasury, stamp)), dedupe_key=f"digest:{today}")
+            treasury.set_push_state("digest:last", today)
+        self._digest_day = today
 
 
 def status(treasury: Treasury, env: Mapping[str, str] | None = None) -> dict:
@@ -305,6 +393,7 @@ def status(treasury: Treasury, env: Mapping[str, str] | None = None) -> dict:
         "wake_url": target.wake_url if target else None,
         "agent_id": (target.agent_id or None) if target else None,
         "events": sorted(enabled_events(env)),
+        "digest_at": "{:02d}:{:02d}".format(*digest_time(env)) if digest_time(env) else None,
         "outbox": treasury.push_summary(),
     }
 
@@ -318,6 +407,10 @@ def _print_status(data: dict) -> None:
     else:
         print(f"OpenClaw push: off (set {HOOKS_URL_ENV} and {HOOKS_TOKEN_ENV})")
     print(f"Events: {', '.join(data['events']) or 'none'}")
+    digest = data["digest_at"]
+    print(
+        f"Daily digest: {f'{digest} server time' if digest and 'digest' in data['events'] else 'off'}"
+    )
     box = data["outbox"]
     line = f"Outbox: {box['pending']} pending, {box['sent']} sent, {box['failed']} given up"
     if box["last_error"]:
@@ -333,18 +426,21 @@ def main(argv: list[str] | None = None) -> None:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--test", action="store_true", help="queue a test message and send now")
     action.add_argument("--flush", action="store_true", help="send everything that is due now")
+    action.add_argument("--digest", action="store_true", help="send today's digest now")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
 
     treasury = Treasury()
     delivery = None
-    if args.test or args.flush:
+    if args.test or args.flush or args.digest:
         if sink() is None:
             reason = config_error() or f"set {HOOKS_URL_ENV} and {HOOKS_TOKEN_ENV} first"
             print(f"OpenClaw push is off: {reason}", file=sys.stderr)
             sys.exit(2)
         if args.test:
             treasury.enqueue_push(_text("test notification from `solvent notify --test`."))
+        if args.digest:
+            treasury.enqueue_push(_text(digest_text(treasury)))
         delivery = deliver_due(treasury)
     data = {**status(treasury), "delivery": delivery}
     if args.json:

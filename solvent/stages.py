@@ -11,7 +11,7 @@ from dataclasses import asdict
 from typing import Any
 
 from . import delivery, service, spending, tools
-from .guardrails import GuardrailError, Guardrails
+from .guardrails import AWAITING_APPROVAL, GuardrailError, Guardrails
 from .intake import decline_reason, screen_job
 from .products import UnknownProduct, apply_product
 from .observability import log_event
@@ -297,6 +297,9 @@ class StageRunner:
                 job_pnl=self.t.job_pnl_cents(job_id),
                 balance=self.t.balance_cents(),
             )
+        # Parked on a held spend: only an operator decision moves it on.
+        if status == AWAITING_APPROVAL:
+            return self._emit(stage=AWAITING_APPROVAL, job_id=job_id)
         payload = row.get("job_payload_json")
         if isinstance(payload, str):
             job = json.loads(payload)
@@ -609,6 +612,8 @@ class StageRunner:
                 return self._refund_pending(job["id"])
             if row.get("status") == "completed" or self.t.job_refund_cents(job["id"]):
                 return self._emit(stage="booked", job_id=job["id"], status=row.get("status"))
+            if row.get("status") == AWAITING_APPROVAL:
+                return self._emit(stage=AWAITING_APPROVAL, job_id=job["id"])
             return self._fulfill_and_book_locked(job, q, paid)
 
     def _refund_pending(self, job_id: str, reason: str = "refund outcome requires review") -> dict:
@@ -627,6 +632,55 @@ class StageRunner:
                 status = "refund_pending"
                 self.t.upsert_job(job_id, status, current_stage="refund", error_reason=reason)
         return self._emit(stage="refund_pending", job_id=job_id, status=status, reason=reason)
+
+    def _unpaid(self, job_id: str, vendor: str, expected: int) -> tuple[int, int, int]:
+        """``(booked, expected, still owed)`` for one vendor's resource charge on a job."""
+        # Live adapters already booked their charges. Account only for the
+        # remainder (offline/simulated resources), never use the existence of
+        # one charge to skip an entire vendor.
+        charges = [
+            e
+            for e in self.t.entries
+            if e.kind == "expense" and e.job_id == job_id and e.vendor == vendor
+        ]
+        booked = sum(e.amount_cents for e in charges)
+        # Quote resource usage is a conservative allowance. Live adapters settle
+        # actual/ambiguous charges themselves; do not pay the unused quote
+        # allowance a second time.
+        if any(e.id.startswith("rs_") for e in charges):
+            expected = booked
+        return booked, expected, max(0, expected - booked)
+
+    def _park_for_approval(
+        self, job_id: str, resources: dict, vendor: str, amount: int, memo: str, decision
+    ) -> dict:
+        """Hold a paid job, fulfilment cached, until the operator decides.
+
+        Every spend still owed above the threshold is requested at once, so one
+        approval lets the whole job finish. Approval resumes the job at its spend
+        stage; a denial makes the spend fail, which takes the refund path.
+        """
+        threshold = self.guard.policy.approval_threshold_cents or 0
+        for other, owed in resources.items():
+            _, _, other_amount = self._unpaid(job_id, other, owed)
+            if other_amount > threshold:
+                self.t.request_spend_approval(job_id, other, other_amount)
+        pending = sum(
+            row["amount_cents"]
+            for row in self.t.list_spend_approvals("pending")
+            if row["job_id"] == job_id
+        )
+        self.t.upsert_job(job_id, AWAITING_APPROVAL, current_stage="spend_approval")
+        return self._emit(
+            stage="spend_held",
+            job_id=job_id,
+            vendor=vendor,
+            amount=amount,
+            pending_cents=pending,
+            memo=memo,
+            rule=decision.rule,
+            reason=decision.reason,
+        )
 
     def _fulfill_and_book_locked(self, job: dict, q, paid: dict) -> dict:
         job_id = job["id"]
@@ -718,33 +772,21 @@ class StageRunner:
                 memo = f"Resources for {job_id}: {vendor}"
                 spend_key = f"spend:{job_id}:{vendor}"
                 with self.t.lock():
-                    # Live adapters already booked their charges. Account only
-                    # for the remainder (offline/simulated resources), never
-                    # use the existence of one charge to skip an entire vendor.
-                    charges = [
-                        e
-                        for e in self.t.entries
-                        if e.kind == "expense" and e.job_id == job_id and e.vendor == vendor
-                    ]
-                    booked = sum(e.amount_cents for e in charges)
-                    # Quote resource usage is a conservative allowance. Live
-                    # adapters settle actual/ambiguous charges themselves; do
-                    # not pay the unused quote allowance a second time.
-                    if any(e.id.startswith("rs_") for e in charges):
-                        expected = booked
-                    amount = max(0, expected - booked)
+                    booked, expected, amount = self._unpaid(job_id, vendor, expected)
                     if amount:
                         decision = self.guard.evaluate(
                             amount, vendor, projected_job_margin_cents=job_margin, job_id=job_id
                         )
+                        if not decision.allowed and decision.pending_approval:
+                            return self._park_for_approval(
+                                job_id, resources, vendor, amount, memo, decision
+                            )
                         if not decision.allowed:
                             self.t.upsert_metrics(
                                 job_id, block_rule=decision.rule, block_reason=decision.reason
                             )
                             self._emit(
-                                stage="spend_held"
-                                if decision.pending_approval
-                                else "spend_blocked",
+                                stage="spend_blocked",
                                 job_id=job_id,
                                 vendor=vendor,
                                 amount=amount,

@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .paths import reports_dir
+from .queue import STUCK_STATUSES
 from .treasury import fmt
 
 
@@ -167,11 +168,7 @@ def build_status_data(snapshot: dict, log: list[dict]) -> dict:
         from .treasury import Treasury
 
         t = Treasury()
-        stuck = [
-            j
-            for j in t.list_jobs()
-            if j.get("status") in ("awaiting_payment", "in_progress", "paid_pending_fulfill")
-        ]
+        stuck = [j for j in t.list_jobs() if j.get("status") in STUCK_STATUSES]
         metrics = t.list_metrics()
         drift_rows = [
             m

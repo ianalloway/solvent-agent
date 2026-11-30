@@ -134,7 +134,11 @@ def test_enabled_events_default_list_and_empty():
         ({"stage": "delivered", "url": "https://x/briefs/J1"}, "delivered", "was delivered"),
         ({"stage": "refunded", "amount": 4900}, "refunded", "was refunded ($49.00)"),
         ({"stage": "refund_pending", "reason": "r"}, "refund_pending", "solvent reconcile"),
-        ({"stage": "spend_held", "amount": 3000, "memo": "m"}, "spend_held", "held for approval"),
+        (
+            {"stage": "spend_held", "amount": 30, "pending_cents": 3000},
+            "spend_held",
+            "approve its vendor spend ($30.00); reply /approve J1 or /deny J1",
+        ),
         ({"stage": "delivery_review_required"}, "delivery_review_required", "needs review"),
         ({"stage": "booked", "status": "failed"}, "failed", "failed after payment"),
     ],
@@ -296,6 +300,7 @@ def test_alert_pushes_can_be_switched_off(t, env):
 
 
 def test_pump_sweeps_alerts_on_an_interval_and_delivers(t, gateway, monkeypatch):
+    monkeypatch.setenv(push.DIGEST_AT_ENV, "off")
     sweeps = []
     monkeypatch.setattr(
         "solvent.alerts.run_checks", lambda tr: sweeps.append(1) or [Alert("cash", WARN, "low")]
@@ -365,3 +370,102 @@ def test_doctor_reports_push_configuration(t, env):
     env.setenv(push.HOOKS_URL_ENV, "http://203.0.113.5:18789/hooks")
     check = next(c for c in run_checks() if c["name"] == "openclaw_push")
     assert not check["ok"] and "plain http" in check["detail"]
+
+
+# --- daily digest ------------------------------------------------------------------
+
+
+@pytest.fixture
+def utc():
+    import os
+
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    time.tzset()
+    yield
+    if old is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = old
+    time.tzset()
+
+
+def _utc(day: int, hour: int, minute: int = 0) -> float:
+    import calendar
+
+    return float(calendar.timegm((2026, 11, day, hour, minute, 0)))
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, (8, 0)),
+        ("07:30", (7, 30)),
+        ("7:05", (7, 5)),
+        ("off", None),
+        ("25:00", None),
+        ("", None),
+    ],
+)
+def test_digest_time(value, expected):
+    env = {} if value is None else {push.DIGEST_AT_ENV: value}
+    assert push.digest_time(env) == expected
+
+
+def test_digest_text_counts_the_last_day(t):
+    from solvent.treasury import REFUND_VENDOR
+
+    t.seed(100_000)
+    t.earn(4900, "Payment for J1", job_id="J1")
+    t.earn(2500, "Payment for J2", job_id="J2")
+    t.spend(300, "Resources for J1", job_id="J1", vendor="nvidia-nemotron")
+    t.spend(2500, "Refund for J2", job_id="J2", vendor=REFUND_VENDOR)
+    t.record_event("J1", "delivered", {"stage": "delivered"})
+    text = push.digest_text(t)
+    assert text.startswith(
+        "daily digest. Last 24h: 2 paid ($74.00), 1 delivered, 1 refunded ($25.00), "
+        "vendor spend $3.00. Balance $1,046.00"
+    )
+    assert text.endswith("Nothing waiting on you.")
+    later = push.digest_text(t, now=time.time() + 2 * 86_400)
+    assert "Last 24h: 0 paid ($0.00), 0 delivered" in later
+
+
+def test_the_digest_goes_out_once_a_day_after_its_time(t, gateway, monkeypatch, utc):
+    monkeypatch.setattr("solvent.alerts.run_checks", lambda tr: [])
+    stamps = iter([_utc(20, 7, 59), _utc(20, 8, 0), _utc(20, 12, 0), _utc(21, 8, 1)])
+    pump = push.Pump(clock=lambda: 0.0, wall=lambda: next(stamps))
+
+    def digests():
+        return [r for r in gateway.requests if "daily digest" in r["body"]["text"]]
+
+    pump.tick(t)
+    assert digests() == []
+    pump.tick(t)
+    assert len(digests()) == 1
+    pump.tick(t)
+    assert len(digests()) == 1
+    pump.tick(t)
+    assert len(digests()) == 2
+
+
+def test_a_restarted_worker_does_not_repeat_the_digest(t, gateway, monkeypatch, utc):
+    monkeypatch.setattr("solvent.alerts.run_checks", lambda tr: [])
+    push.Pump(wall=lambda: _utc(20, 9)).tick(t)
+    push.Pump(wall=lambda: _utc(20, 10)).tick(t)
+    assert sum("daily digest" in r["body"]["text"] for r in gateway.requests) == 1
+
+
+@pytest.mark.parametrize("setting", [{push.DIGEST_AT_ENV: "off"}, {push.EVENTS_ENV: "paid"}])
+def test_the_digest_can_be_switched_off(t, gateway, env, monkeypatch, utc, setting):
+    monkeypatch.setattr("solvent.alerts.run_checks", lambda tr: [])
+    for name, value in setting.items():
+        env.setenv(name, value)
+    push.Pump(wall=lambda: _utc(20, 9)).tick(t)
+    assert not any("daily digest" in r["body"]["text"] for r in gateway.requests)
+
+
+def test_notify_cli_sends_a_digest_now(t, gateway, capsys):
+    push.main(["--digest"])
+    assert gateway.requests[0]["body"]["text"].startswith("SOLVENT: daily digest. Last 24h:")
+    assert "Daily digest: 08:00 server time" in capsys.readouterr().out

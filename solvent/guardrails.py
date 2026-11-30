@@ -304,6 +304,9 @@ def _apply_policy_file(policy: SpendPolicy, override_path: Path) -> SpendPolicy:
 
 ApprovalVerdict = Literal["approved", "denied", "held"]
 
+#: Job status while a paid job's held spend waits on the operator.
+AWAITING_APPROVAL = "awaiting_approval"
+
 
 @dataclass(frozen=True)
 class ApprovalRequest:
@@ -320,8 +323,31 @@ Approver = Callable[[ApprovalRequest], ApprovalVerdict]
 
 
 def hold_for_approval(request: ApprovalRequest) -> ApprovalVerdict:
-    """The default approver: never auto-approve, keep the spend pending."""
+    """Never auto-approve, keep the spend pending (the default without a treasury)."""
     return "held"
+
+
+def stored_approver(treasury: Treasury) -> Approver:
+    """Decisions an operator recorded with `solvent approvals`; anything else is held.
+
+    Read-only, so a what-if evaluation (backlog, capacity, alerts) never files a
+    request: the stage that parks a job does that. An approval covers one job
+    and vendor, up to the amount approved.
+    """
+
+    def decide(request: ApprovalRequest) -> ApprovalVerdict:
+        if request.job_id is None:
+            return "held"
+        row = treasury.get_spend_approval(request.job_id, request.vendor)
+        if row is None:
+            return "held"
+        if row["status"] == "denied":
+            return "denied"
+        if row["status"] == "approved" and request.amount_cents <= row["amount_cents"]:
+            return "approved"
+        return "held"
+
+    return decide
 
 
 #: Job statuses that can never incur new spend. Cancellation and expiry are
@@ -440,11 +466,19 @@ class Guardrails:
             policy: The SpendPolicy rules to enforce. Defaults to the built-in
                 policy with any `.solvent/spend_policy.json` overrides applied.
             approver: Called for spends above ``approval_threshold_cents``.
-                Defaults to :func:`hold_for_approval`, which never approves.
+                Defaults to the operator's recorded decisions
+                (:func:`stored_approver`) for a real treasury, else to
+                :func:`hold_for_approval`, which never approves.
         """
+        from .treasury import Treasury
+
         self.t = treasury
         self.policy: SpendPolicy = policy or load_spend_policy()
-        self.approver: Approver = approver or hold_for_approval
+        if approver is None:
+            approver = (
+                stored_approver(treasury) if isinstance(treasury, Treasury) else hold_for_approval
+            )
+        self.approver: Approver = approver
 
     def _policy_entries(self):
         # Reservations are liabilities even before a provider returns usage.

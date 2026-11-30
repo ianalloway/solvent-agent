@@ -34,6 +34,7 @@ Commands:
   checkouts     unpaid links: age, reminders, expiry (--sweep to chase now)
   intake        the screen inbound jobs pass before they are quoted
   review        approve or reject the jobs intake held for a human
+  approvals     held vendor spends and oversized orders: list, approve, deny
   optimize      search margin floor x min order for the best policy
   capacity      jobs/day ceiling and which spend rule binds it
   alerts        one health sweep; exits non-zero on anything critical
@@ -89,6 +90,11 @@ def main() -> None:
         from .openclaw import main as connect_main
 
         connect_main()
+    elif len(sys.argv) > 1 and sys.argv[1] == "approvals":
+        sys.argv.pop(1)
+        from .approvals import main as approvals_main
+
+        approvals_main()
     elif len(sys.argv) > 1 and sys.argv[1] == "notify":
         sys.argv.pop(1)
         from .push import main as notify_main
