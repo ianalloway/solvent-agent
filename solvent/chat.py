@@ -31,6 +31,7 @@ _MAX_SLOT_SCAN_CHARS = 4000
 #: silently truncating: default page size, and the most one call returns.
 LIST_JOBS_DEFAULT_LIMIT = 10
 LIST_JOBS_MAX_LIMIT = 50
+_MAX_PAGE_ARG = 1_000_000_000
 
 
 def _page_arg(args: dict, key: str, default: int) -> int:
@@ -46,6 +47,8 @@ def _page_arg(args: dict, key: str, default: int) -> int:
         value = int(value.strip())
     if not isinstance(value, int) or value < 0:
         raise ValueError(f"{key} must be a non-negative integer")
+    if value > _MAX_PAGE_ARG:  # SQLite integers are 64-bit; larger values overflow
+        raise ValueError(f"{key} must be at most {_MAX_PAGE_ARG}")
     return value
 
 
