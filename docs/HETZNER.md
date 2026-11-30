@@ -193,6 +193,11 @@ sudo -u solvent bash -c 'set -a; . /etc/solvent/solvent.env; set +a; /opt/solven
 Here SOLVENT runs on the host, so `127.0.0.1:18789` reaches the Gateway through
 its loopback port mapping, and the hook never leaves the machine.
 
+The daily digest goes out at 08:00 server time, and a Hetzner server runs on
+UTC. To use your own time zone, add a line such as `TZ=Europe/Berlin` to
+`/etc/solvent/solvent.env` and restart the worker, or pick another time with
+`SOLVENT_OPENCLAW_DIGEST_AT=07:30` (`off` turns it off).
+
 ## 10. Back it up
 
 The treasury is your books. `solvent backup` snapshots it, the webhook log, the

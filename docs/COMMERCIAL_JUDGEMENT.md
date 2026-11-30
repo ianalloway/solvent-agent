@@ -120,7 +120,7 @@ both fail closed.
 | Rule | Decision rule id | What happens |
 |---|---|---|
 | **Per-job budget envelope** | `job_budget` | Every job has a hard spend cap in integer cents (`job_budget_cents`, default 15000 = $150; `0` turns it off). Spend up to *exactly* the cap is allowed; anything that would go past it is refused with "job '…' budget exhausted". Refunds don't count against it. |
-| **Human-approval hook** | `approval_pending` / `approval_denied` | A spend *strictly above* `approval_threshold_cents` is not paid. It goes to a pluggable approver, which answers `"approved"`, `"denied"` or `"held"`. The default approver always holds. An approver that raises an error or returns anything else also holds. Approval cannot override a hard rule such as the job envelope. |
+| **Human-approval hook** | `approval_pending` / `approval_denied` | A spend *strictly above* `approval_threshold_cents` is not paid. It goes to a pluggable approver, which answers `"approved"`, `"denied"` or `"held"`. The default approver reads the operator's decisions from `solvent approvals` (or `/approve` and `/deny` in chat) and holds anything undecided. An approver that raises an error or returns anything else also holds. Approval cannot override a hard rule such as the job envelope. |
 
 Configure them in `.solvent/spend_policy.json`:
 
@@ -151,8 +151,23 @@ def approver(req: ApprovalRequest) -> str:
 guard = Guardrails(treasury, approver=approver)
 ```
 
-A held spend stops the job and emits a `spend_held` event, so nothing moves
-until a human decides.
+A held spend parks the paid job as `awaiting_approval` and emits a
+`spend_held` event, so nothing moves until a human decides. The brief is
+already written and cached, and nothing is refunded while it waits. Every spend
+the job still owes above the threshold is requested together, so one decision
+covers the whole job:
+
+```bash
+solvent approvals                 # what is waiting: job, amount, vendors, age
+solvent approvals approve J1a2b   # the worker pays the vendors and delivers
+solvent approvals deny J1a2b      # the worker refunds the customer
+```
+
+The same decisions work from any operator chat (`/approvals`, `/approve <job>`,
+`/deny <job> [reason]`), including from a phone through the OpenClaw skill.
+`solvent alerts` warns after an hour without an answer and goes critical after
+12 hours, because the customer has paid and is waiting. `solvent jobs cancel`
+does not refund, so use `deny` to turn down a paid job.
 
 **How this relates to the card networks.** The pattern is close to what the
 networks describe publicly. Mastercard's

@@ -190,6 +190,7 @@ def test_skill_frontmatter_follows_the_openclaw_format():
 def test_skill_only_names_commands_solvent_understands():
     named = set(re.findall(r"`(/[a-z]+)", openclaw.skill_text()))
     known = set(ops.COMMANDS) | {"/help", "/jobs", "/quote", "/status"}
+    known |= {"/approvals", "/approve", "/deny"}
     assert named and named <= known
 
 

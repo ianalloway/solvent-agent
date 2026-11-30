@@ -184,6 +184,7 @@ def test_run_checks_covers_every_check(treasury):
     assert {a.check for a in alerts} == {
         "cash",
         "stuck_jobs",
+        "approvals",
         "spend_headroom",
         "vendor_exposure",
         "blocked_spends",

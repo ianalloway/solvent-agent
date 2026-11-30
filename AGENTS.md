@@ -13,7 +13,10 @@ _Hermes-style project instructions (architecture + conventions). Operator rules 
   OpenClaw Gateway's agent calls SOLVENT's HTTP API; the OpenClaw apps pair with the
   Gateway, never with SOLVENT (`docs/OPENCLAW.md`, `docs/HETZNER.md`). `push.py` sends job
   events and alert changes to the Gateway's wake hook from a durable outbox the worker
-  drains; wake text is built only from SOLVENT-controlled fields
+  drains (plus a daily digest); wake text is built only from SOLVENT-controlled fields
+- **Approvals:** a spend above `approval_threshold_cents` parks the paid job as
+  `awaiting_approval` (fulfilment cached); `approvals.py` approves (resume) or denies
+  (refund) it, and oversized intake holds, from `solvent approvals` or `/approve` `/deny`
 - **Backups:** `backup.py` snapshots the treasury and webhook DBs online, plus config,
   workspace and briefs, into a verifiable archive (`solvent backup`)
 
@@ -97,6 +100,7 @@ python -m solvent products|quality|review      # price list / brief scores / app
 python -m solvent funnel|turnaround             # win rate / measured delivery time
 python -m solvent connect --install-skill       # plug SOLVENT into an OpenClaw Gateway
 python -m solvent notify|backup                 # OpenClaw pushes / snapshots of the home
+python -m solvent approvals [approve|deny <id>] # held spends and oversized orders
 ```
 
 ## Conventions

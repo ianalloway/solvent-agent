@@ -11,6 +11,9 @@ WORKER_STATUSES = (
     "pending_quote",
 )
 
+#: Open jobs someone is waiting on: the customer to pay, the worker, or the operator.
+STUCK_STATUSES = ("awaiting_payment", "in_progress", "paid_pending_fulfill", "awaiting_approval")
+
 
 def list_claimable(treasury: Treasury) -> list[dict]:
     return [
