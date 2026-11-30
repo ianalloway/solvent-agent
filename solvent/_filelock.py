@@ -22,7 +22,8 @@ import os
 import time
 from typing import IO, Union
 
-if os.name == "nt":  # pragma: no cover - exercised on Windows CI only
+# The import is Windows-only; tests/test_filelock.py drives the msvcrt branch on any OS.
+if os.name == "nt":  # pragma: no cover
     import msvcrt
 else:
     import fcntl

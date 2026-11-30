@@ -86,3 +86,11 @@ def test_tool_registry_advertises_paging():
     meta = BUSINESS_TOOL_REGISTRY["list_jobs"]
     assert meta["parameters"] == {"limit": "integer", "offset": "integer"}
     assert "has_more" in meta["description"]
+
+
+@pytest.mark.parametrize("huge", [2**63, 10**30, "99999999999999999999"])
+def test_huge_paging_args_are_an_error_not_a_crash(env, huge):
+    # SQLite integers are 64-bit: an unbounded offset raised OverflowError out
+    # of the tool, which the chat loop does not catch.
+    assert "error" in _call(env, offset=huge)
+    assert "error" in _call(env, limit=huge)

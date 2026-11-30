@@ -268,13 +268,20 @@ class StripeClient:
             "checkout.session.async_payment_failed",
         ):
             return None
-        session = event["data"]["object"]
+        # Signed by Stripe, but still shaped defensively: an exception here is a
+        # 5xx, and Stripe retries a 5xx for days.
+        data = event.get("data")
+        session = data.get("object") if isinstance(data, dict) else None
+        if not isinstance(session, dict):
+            return None
         job_id = None
         metadata = session.get("metadata") or {}
         if isinstance(metadata, dict):
             job_id = metadata.get("job_id")
         if not job_id:
             job_id = session.get("client_reference_id")
+        if not isinstance(job_id, str):
+            job_id = None  # our checkouts only ever carry string job ids
         if job_id and treasury is not None and treasury.is_legacy_nano_job(job_id):
             return None
         if event_type == "checkout.session.async_payment_failed":
