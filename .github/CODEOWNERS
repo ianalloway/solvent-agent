@@ -4,6 +4,8 @@
 
 # Earn, spend, refund and the ledger
 /solvent/stages.py            @ianalloway
+/solvent/stages_payment.py    @ianalloway
+/solvent/stages_fulfill.py    @ianalloway
 /solvent/treasury.py          @ianalloway
 /solvent/treasury_schema.py   @ianalloway
 /solvent/treasury_records.py  @ianalloway
