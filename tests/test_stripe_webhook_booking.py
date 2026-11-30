@@ -181,3 +181,32 @@ def test_an_unreadable_cache_file_keeps_what_is_in_memory(tmp_path, monkeypatch)
 
     assert client.get_cached_payment("J-other") is None
     assert client.get_cached_payment("J-mem") == {"paid": True, "job_id": "J-mem"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"object": True},
+        {"object": None},
+        {"object": ["cs_x"]},
+        "not-an-object",
+        None,
+    ],
+)
+def test_a_signed_event_with_no_session_object_is_acknowledged_not_crashed(client, data):
+    # Only Stripe can sign, but a 5xx makes Stripe retry the event for days.
+    payload = json.dumps(
+        {"id": "evt_shape", "type": "checkout.session.completed", "data": data}
+    ).encode()
+    assert _post(client, payload).status_code == 200
+
+
+@pytest.mark.parametrize("ref", [10**30, -1, 3.5, ["wh-num"], {"id": "wh-num"}])
+def test_a_non_string_job_reference_books_nothing(client, ref):
+    price = _open_checkout(client, "wh-num")
+    event = json.loads(_event("evt_num", "wh-num", price))
+    session = event["data"]["object"]
+    session["metadata"] = {"job_id": ref}
+    session["client_reference_id"] = ref
+    assert _post(client, json.dumps(event).encode()).status_code == 200
+    assert _revenue(client, "wh-num") == []
