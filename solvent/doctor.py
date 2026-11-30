@@ -188,7 +188,7 @@ Quickstart:
   solvent --help          list all commands
 
 Enable live features:
-  pip install -e ".[all]"            Stripe · server · Telegram · QR pairing
+  pip install "solvent-agent[all]"   Stripe · server · Telegram · QR pairing
   export NVIDIA_API_KEY=nvapi-...    live Nemotron inference
   export STRIPE_API_KEY=sk_test_...  real test-mode payment links
 """

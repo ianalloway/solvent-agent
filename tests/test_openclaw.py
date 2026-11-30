@@ -108,6 +108,20 @@ def test_install_is_idempotent_and_keeps_local_edits(home):
     assert openclaw.skill_status(skills) == "current"
 
 
+def test_forced_install_replaces_a_symlink_instead_of_writing_through_it(home):
+    skills = home / "skills"
+    elsewhere = home / "elsewhere.md"
+    elsewhere.write_text("not yours", encoding="utf-8")
+    path = openclaw.skill_path(skills)
+    path.parent.mkdir(parents=True)
+    path.symlink_to(elsewhere)
+    assert openclaw.install_skill(skills, force=True) == "updated"
+    assert not path.is_symlink()
+    assert path.read_text(encoding="utf-8") == openclaw.skill_text()
+    assert elsewhere.read_text(encoding="utf-8") == "not yours"
+    assert [p.name for p in path.parent.iterdir()] == ["SKILL.md"]
+
+
 def test_report_never_contains_the_dashboard_token(home, monkeypatch):
     secret = "s" * 40
     monkeypatch.setenv("SOLVENT_DASHBOARD_TOKEN", secret)

@@ -36,6 +36,8 @@ solvent/
   # Orchestration
   agent.py             the orchestrator (earn → fulfil → spend → book)
   stages.py            idempotent stage machine (quote→paid→fulfill→spend→publish→deliver)
+  stages_payment.py    StageRunner mixin: checkout, payment confirmation, webhook-paid jobs
+  stages_fulfill.py    StageRunner mixin: fulfil, book resource charges, publish, deliver
   queue.py             SQLite-backed job queue helpers
   worker.py            async job processor + resume incomplete jobs
   jobs.py              sample inbound work
