@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use SOLVENT in research, please cite the release you used."
+type: software
+title: "SOLVENT: a self-funding research agent with a profit gate and spend policy"
+authors:
+  - family-names: Alloway
+    given-names: Ian
+version: "0.3.1"
+date-released: 2026-10-31
+commit: 749a3b8b003154b57337192ee901822acf68d032
+url: "https://github.com/ianalloway/solvent-agent/releases/tag/v0.3.1"
+repository-code: "https://github.com/ianalloway/solvent-agent"
+license: MIT
