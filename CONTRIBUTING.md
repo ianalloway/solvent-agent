@@ -4,6 +4,8 @@ Thanks for your interest in SOLVENT! This is a hackathon project that I'm active
 
 ## Good First Issues
 
+Pick an [open good first issue](https://github.com/ianalloway/solvent-agent/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) for a task with a specific starting point. If you'd like to propose your own change, the areas below are open to contributions.
+
 | Area | What to do |
 |---|---|
 | **New research topics** | Add more sample jobs in `solvent/jobs.py` |
