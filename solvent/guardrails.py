@@ -357,6 +357,10 @@ def stored_approver(treasury: Treasury) -> Approver:
 NO_SPEND_JOB_STATUSES = frozenset({"cancelled", "expired"})
 
 
+#: "Any job" for :meth:`Guardrails._expenses` (``None`` means unscoped spend).
+_ANY_JOB: Any = object()
+
+
 class GuardrailError(Exception):
     """Raised when an outbound spend request violates the spend policy.
 
@@ -485,6 +489,58 @@ class Guardrails:
         reserved = getattr(self.t, "reserved_spends", lambda: [])()
         return [*self.t.entries, *reserved]
 
+    def _sql_ledger(self) -> bool:
+        """Whether counters can be computed in SQL (a real Treasury) or must scan.
+
+        Ledger-only stand-ins (the simulator, test doubles) expose ``entries``
+        only; they keep the original scan, which defines the semantics.
+        """
+        from .treasury import Treasury
+
+        return isinstance(self.t, Treasury)
+
+    def _expenses(
+        self,
+        *,
+        since: float | None = None,
+        vendor: str | None = None,
+        exclude_vendor: str | None = None,
+        job_id: Any = _ANY_JOB,
+        count: bool = False,
+    ) -> int:
+        """Sum (or count) expenses plus pending reservations matching every filter.
+
+        On a real Treasury the ledger part is one SQL aggregate instead of loading
+        every entry: a spend check used to scan the whole ledger four times under
+        the treasury lock (about 2s at 100k entries).
+        """
+
+        def keep(e) -> bool:
+            return (
+                e.kind == "expense"
+                and (since is None or e.ts >= since)
+                and (vendor is None or e.vendor == vendor)
+                and (exclude_vendor is None or e.vendor != exclude_vendor)
+                and (job_id is _ANY_JOB or e.job_id == job_id)
+            )
+
+        def total(entries) -> int:
+            matched = [e for e in entries if keep(e)]
+            return len(matched) if count else sum(e.amount_cents for e in matched)
+
+        if not self._sql_ledger():
+            return total(self._policy_entries())
+        from .treasury import _UNSET
+
+        ledger = self.t.expense_aggregate(
+            since=since,
+            vendor=vendor,
+            exclude_vendor=exclude_vendor,
+            job_id=_UNSET if job_id is _ANY_JOB else job_id,
+            count=count,
+        )
+        return ledger + total(self.t.reserved_spends())
+
     def reserve(self, amount: int, vendor: str, memo: str, *, job_id=None, margin=None) -> str:
         """Authorize and durably reserve a request's maximum cost atomically."""
         with self.t.lock():
@@ -503,11 +559,7 @@ class Guardrails:
         A spend with no job id is not exempt: every unscoped spend shares one
         bucket, so ``job_id=None`` totals all expenses that carry no job id.
         """
-        return sum(
-            e.amount_cents
-            for e in self._policy_entries()
-            if e.kind == "expense" and e.job_id == job_id and e.vendor != REFUND_VENDOR
-        )
+        return self._expenses(job_id=job_id, exclude_vendor=REFUND_VENDOR)
 
     def _job_status(self, job_id: str | None) -> str | None:
         """The job's lifecycle status, or None for unscoped/unknown jobs.
@@ -540,22 +592,14 @@ class Guardrails:
             The total spend in cents.
         """
         cutoff = time.time() - 86_400
-        return sum(
-            e.amount_cents
-            for e in self._policy_entries()
-            if e.kind == "expense"
-            and e.ts >= cutoff
-            and (e.vendor == vendor if vendor is not None else e.vendor != REFUND_VENDOR)
-        )
+        if vendor is not None:
+            return self._expenses(since=cutoff, vendor=vendor)
+        return self._expenses(since=cutoff, exclude_vendor=REFUND_VENDOR)
 
     def _txns_last_hour(self) -> int:
         """How many payments the agent has made in the last rolling hour."""
         cutoff = time.time() - 3_600
-        return sum(
-            1
-            for e in self._policy_entries()
-            if e.kind == "expense" and e.ts >= cutoff and e.vendor != REFUND_VENDOR
-        )
+        return self._expenses(since=cutoff, exclude_vendor=REFUND_VENDOR, count=True)
 
     def vendor_exposure(self) -> list[dict[str, Any]]:
         """Per-vendor spend against its 24h cap, worst headroom first.
