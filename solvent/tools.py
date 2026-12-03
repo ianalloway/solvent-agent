@@ -178,7 +178,7 @@ def market_data(symbol: str, *, live: bool = False) -> str:
 
 
 def summarize(text: str, nemotron_fn) -> str:
-    if not text:
+    if not text or not isinstance(text, str):
         return ""
     system = "Summarize the following research notes in 3-5 bullet points."
     result, _ = nemotron_fn(system, text[:4000])
