@@ -36,6 +36,9 @@ class _SchemaMixin:
             self._ensure_column(conn, "ledger", "stripe_session_id", "TEXT")
             self._ensure_column(conn, "ledger", "stripe_link_id", "TEXT")
             self._ensure_column(conn, "ledger", "payment_ref", "TEXT")
+            # Spend guard counters filter by kind and a time window, or by job.
+            conn.execute("CREATE INDEX IF NOT EXISTS ledger_kind_ts ON ledger (kind, ts)")
+            conn.execute("CREATE INDEX IF NOT EXISTS ledger_job ON ledger (job_id)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS spend_reservations (
                     id TEXT PRIMARY KEY,

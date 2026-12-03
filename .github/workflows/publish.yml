@@ -34,6 +34,16 @@ jobs:
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
+      - name: Warn if the citation still names an older release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          CITED=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' CITATION.cff)
+          if [[ "v$CITED" != "$TAG" ]]; then
+            echo "::warning file=CITATION.cff::CITATION.cff cites v$CITED, not $TAG. Update version, date-released and url (and README's BibTeX) in a follow-up."
+          fi
+
       - name: Require the protected publishing environment
         env:
           GH_TOKEN: ${{ github.token }}

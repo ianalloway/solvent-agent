@@ -20,7 +20,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from . import _filelock
 from .paths import db_path as _db_path, private_file
@@ -29,6 +29,9 @@ from .treasury_schema import _SchemaMixin
 from .treasury_sessions import _SessionsMixin
 
 DB_PATH = _db_path()
+
+#: "No filter" for :meth:`Treasury.expense_aggregate` (``None`` means no job id).
+_UNSET: Any = object()
 
 EntryKind = Literal["revenue", "expense", "capital"]
 
@@ -322,6 +325,42 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
                     FROM ledger
                 """).fetchone()
             return row["bal"] or 0
+
+    def expense_aggregate(
+        self,
+        *,
+        since: float | None = None,
+        vendor: str | None = None,
+        exclude_vendor: str | None = None,
+        job_id: Any = _UNSET,
+        count: bool = False,
+    ) -> int:
+        """Sum (or count) ledger expenses matching every given filter, in SQL.
+
+        ``vendor``/``exclude_vendor`` compare like Python ``==``/``!=``: an
+        expense with no vendor is never ``vendor``, and is not the excluded one.
+        ``job_id=None`` selects expenses with no job id. Reservations are not
+        included; the spend guard adds them.
+        """
+        clauses, params = ["kind = 'expense'"], []
+        if since is not None:
+            clauses.append("ts >= ?")
+            params.append(since)
+        if vendor is not None:
+            clauses.append("vendor = ?")
+            params.append(vendor)
+        if exclude_vendor is not None:
+            clauses.append("(vendor IS NULL OR vendor != ?)")
+            params.append(exclude_vendor)
+        if job_id is not _UNSET:
+            clauses.append("job_id IS ?")
+            params.append(job_id)
+        agg = "COUNT(*)" if count else "COALESCE(SUM(amount_cents), 0)"
+        with self.lock(), self._conn() as conn:
+            row = conn.execute(
+                f"SELECT {agg} FROM ledger WHERE {' AND '.join(clauses)}", params
+            ).fetchone()
+            return int(row[0])
 
     def revenue_cents(self) -> int:
         with self.lock(), self._conn() as conn:

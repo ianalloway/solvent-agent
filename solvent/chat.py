@@ -32,6 +32,12 @@ _MAX_SLOT_SCAN_CHARS = 4000
 LIST_JOBS_DEFAULT_LIMIT = 10
 LIST_JOBS_MAX_LIMIT = 50
 _MAX_PAGE_ARG = 1_000_000_000
+#: Logged when a chat tool raised something other than bad arguments (a bug).
+TOOL_CRASH_LOG = "chat tool %s crashed"
+
+
+class BadToolArgument(ValueError):
+    """A tool argument the model sent is unusable; its message is safe to show."""
 
 
 def _page_arg(args: dict, key: str, default: int) -> int:
@@ -40,15 +46,31 @@ def _page_arg(args: dict, key: str, default: int) -> int:
     if value is None or value == "":
         return default
     if isinstance(value, bool):
-        raise ValueError(f"{key} must be a non-negative integer")
+        raise BadToolArgument(f"{key} must be a non-negative integer")
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     if isinstance(value, str) and value.strip().isdigit():
         value = int(value.strip())
     if not isinstance(value, int) or value < 0:
-        raise ValueError(f"{key} must be a non-negative integer")
+        raise BadToolArgument(f"{key} must be a non-negative integer")
     if value > _MAX_PAGE_ARG:  # SQLite integers are 64-bit; larger values overflow
-        raise ValueError(f"{key} must be at most {_MAX_PAGE_ARG}")
+        raise BadToolArgument(f"{key} must be at most {_MAX_PAGE_ARG}")
+    return value
+
+
+def _cents_arg(args: dict, key: str = "budget_cents") -> int:
+    """An integer-cents tool argument (ints, whole floats or digit strings)."""
+    value = args.get(key, 0)
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise BadToolArgument(f"{key} must be whole cents")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    if not isinstance(value, int) or not 0 <= value <= _MAX_PAGE_ARG:
+        raise BadToolArgument(f"{key} must be whole cents between 0 and {_MAX_PAGE_ARG}")
     return value
 
 
@@ -64,7 +86,7 @@ def _new_chat_job_id(agent: Solvent) -> str:
 def _make_executor(agent: Solvent, session_id: str, live_search: bool, *, operator: bool = False):
     ctx = tools.ToolContext()
 
-    def run(name: str, args: dict) -> str:
+    def _run(name: str, args: dict) -> str:
         if name == "treasury_status":
             if not operator:
                 return json.dumps({"error": "That tool is operator-only."})
@@ -101,6 +123,8 @@ def _make_executor(agent: Solvent, session_id: str, live_search: bool, *, operat
             )
         if name == "job_status":
             jid = args.get("job_id", "")
+            if not isinstance(jid, str) or not jid:
+                return json.dumps({"error": "job not found"})
             row = agent.t.get_job_for_session(jid, session_id)
             if not row:
                 return json.dumps({"error": "job not found"})
@@ -128,7 +152,7 @@ def _make_executor(agent: Solvent, session_id: str, live_search: bool, *, operat
             job = {
                 "id": "Q-preview",
                 "topic": args.get("topic", ""),
-                "budget_cents": int(args.get("budget_cents", 0)),
+                "budget_cents": _cents_arg(args),
                 "est_tokens": 8000,
                 "market_data_calls": 2,
                 "web_search_calls": 6,
@@ -147,7 +171,7 @@ def _make_executor(agent: Solvent, session_id: str, live_search: bool, *, operat
             return json.dumps(payload)
         if name == "submit_brief":
             topic = args.get("topic", "")
-            budget = int(args.get("budget_cents", 0))
+            budget = _cents_arg(args)
             email = args.get("customer_email", "client@example.com")
             job_id = _new_chat_job_id(agent)
             job = {
@@ -186,10 +210,22 @@ def _make_executor(agent: Solvent, session_id: str, live_search: bool, *, operat
                 name,
                 args,
                 ctx,
-                lambda s, u: nemotron.complete(s, u)[0],
+                nemotron.complete,  # tools unpack (text, usage), as in fulfilment
                 live_search=live_search,
             )
         return json.dumps({"error": f"unknown tool {name!r}"})
+
+    def run(name: str, args: dict) -> str:
+        # The model chooses the arguments and a customer can steer the model. A
+        # tool that raises must not fail the whole chat turn: the model gets an
+        # error to read instead. Exception text is logged, never returned.
+        try:
+            return _run(name, args)
+        except BadToolArgument as exc:
+            return json.dumps({"error": f"invalid arguments for {name}: {exc}"[:300]})
+        except Exception:
+            logging.getLogger(__name__).exception(TOOL_CRASH_LOG, name)
+            return json.dumps({"error": f"{name} failed; try again or answer without it"})
 
     return run
 
