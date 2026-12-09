@@ -8,14 +8,14 @@
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fianalloway%2Fsolvent-agent%2Fbadges%2Fcoverage-badge.json)](https://github.com/ianalloway/solvent-agent/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/solvent-agent.svg)](https://pypi.org/project/solvent-agent/)
 [![Hugging Face Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-try%20in%20browser-yellow)](https://huggingface.co/spaces/ianalloway/solvent-agent-demo)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![Python versions](https://img.shields.io/pypi/pyversions/solvent-agent?logo=python&logoColor=white)](https://pypi.org/project/solvent-agent/)
 [![Zero dependencies](https://img.shields.io/badge/core%20deps-0-brightgreen)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Hackathon](https://img.shields.io/badge/Hermes%20Agent%20Business%20Hackathon-June%202026-76b900?logo=nvidia&logoColor=white)](https://www.linkedin.com/posts/nousresearch_the-hermes-agent-accelerated-business-hackathon-activity-7472690765933072384-MW7G)
 [![Research: SpendAudit](https://img.shields.io/badge/research-SpendAudit%20benchmark-8a2be2)](https://github.com/ianalloway/spendaudit)
 [![Stars](https://img.shields.io/github/stars/ianalloway/solvent-agent?style=social)](https://github.com/ianalloway/solvent-agent/stargazers)
 
-[**Quick Start**](#-quick-start) · [**How It Works**](#-how-it-works) · [**Live Demo**](#-the-demo) · [**Make It Real**](#-make-it-real) · [**Research**](#-research-use)
+[**Features**](#-features) · [**Quick Start**](#-quick-start) · [**How It Works**](#-how-it-works) · [**Live Demo**](#-the-demo) · [**Make It Real**](#-make-it-real) · [**Research**](#-research-use)
 
 ![SOLVENT in a terminal: the margin gate declines an $8 job with a counter-offer, then the offline demo runs five jobs end to end](docs/demo.gif)
 
@@ -29,6 +29,18 @@
 </div>
 
 > **Demo by default.** With no keys set, `solvent` runs an **offline, zero-key simulation** of the whole loop. Dollar figures in the demo are illustrative, **not production revenue**. Stripe test-mode Payment Links and live NVIDIA Nemotron are opt-in; see [Make It Real](#-make-it-real).
+
+---
+
+## ✨ Features
+
+- **Margin gate with counter-offers.** Every job is costed before it is quoted. Work below the margin floor or the minimum order is declined before Stripe is touched, and the decline comes with a counter-offer that clears the floor (`solvent quote`).
+- **Two-sided Stripe.** The agent earns through Payment Links and Checkout, and pays vendors with Stripe Issuing virtual cards in test mode. Checkout session and PaymentIntent IDs go on the ledger before fulfilment starts, and `solvent reconcile` checks Stripe against the ledger.
+- **Spend policy guardrails.** Every payment is screened against a vendor allowlist, a per-transaction cap, a rolling 24-hour budget, a cash reserve, and a no-negative-ROI rule. Live model calls reserve their maximum cost before any network I/O (`solvent guardrails`).
+- **Books you can read.** A SQLite treasury produces an income statement, unit economics, runway, and an HTML dashboard (`solvent finance`), plus CSV/JSON export with a period close (`solvent export`).
+- **Self-calibrating pricing.** Realized job costs feed back into the next quote, and `solvent costs` shows estimated vs realized cost of goods sold.
+- **Operations.** A FastAPI webhook and job server (`solvent serve`), a resumable worker queue, human review for held jobs, health alerts, structured logs, and a Telegram channel.
+- **Offline first.** The core uses only the standard library. With no keys, the whole loop runs on deterministic stubs. Stripe test mode, NVIDIA Nemotron, and OpenAI-compatible local models are opt-in.
 
 ---
 
@@ -178,7 +190,7 @@ cost-calibration reports show how actual spending compares with that estimate.
 | **Spend safety** | NVIDIA NemoClaw-style policy sandbox | `solvent/guardrails.py` |
 | **Earn** | Stripe Payment Links + Checkout Session polling | `solvent/stripe_client.py` |
 | **Spend** | Stripe Issuing virtual cards (test mode) | `solvent/stripe_client.py` |
-| **Orchestration** | Hermes / Nous tool-calling agent loop | `solvent/agent.py` |
+| **Orchestration** | Idempotent per-job stage machine: quote → earn → fulfil → deliver → spend → book | `solvent/agent.py` |
 | **Memory** | SQLite treasury + pricing ledger | `solvent/treasury.py` · `solvent/pricing.py` |
 
 **Key design choices:**
