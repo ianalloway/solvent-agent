@@ -241,3 +241,75 @@ class _SchemaMixin:
                 """)
             self._ensure_column(conn, "chat_sessions", "pending_job_json", "TEXT")
             self._ensure_column(conn, "chat_sessions", "notify_job_id", "TEXT")
+        self._ensure_ledger_totals()
+
+    #: Triggers that keep ``ledger_totals`` equal to ``SUM(amount_cents) GROUP BY
+    #: kind`` over the ledger, whoever writes it (this code, an older version, a
+    #: script through sqlite3). ``INSERT OR IGNORE`` + ``UPDATE`` rather than an
+    #: upsert, which older SQLite builds reject inside a trigger.
+    _LEDGER_TOTALS_TRIGGERS = {
+        "ledger_totals_ai": """
+            CREATE TRIGGER ledger_totals_ai AFTER INSERT ON ledger BEGIN
+                INSERT OR IGNORE INTO ledger_totals (kind, total_cents) VALUES (NEW.kind, 0);
+                UPDATE ledger_totals SET total_cents = total_cents + NEW.amount_cents
+                    WHERE kind = NEW.kind;
+            END""",
+        "ledger_totals_ad": """
+            CREATE TRIGGER ledger_totals_ad AFTER DELETE ON ledger BEGIN
+                UPDATE ledger_totals SET total_cents = total_cents - OLD.amount_cents
+                    WHERE kind = OLD.kind;
+            END""",
+        "ledger_totals_au": """
+            CREATE TRIGGER ledger_totals_au AFTER UPDATE OF kind, amount_cents ON ledger BEGIN
+                UPDATE ledger_totals SET total_cents = total_cents - OLD.amount_cents
+                    WHERE kind = OLD.kind;
+                INSERT OR IGNORE INTO ledger_totals (kind, total_cents) VALUES (NEW.kind, 0);
+                UPDATE ledger_totals SET total_cents = total_cents + NEW.amount_cents
+                    WHERE kind = NEW.kind;
+            END""",
+    }
+
+    def _ensure_ledger_totals(self) -> None:
+        """Install the running per-kind ledger totals once, built from the ledger.
+
+        ``balance_cents`` and the per-kind totals read ``ledger_totals`` instead
+        of summing every ledger row (~9ms a call at 100k entries, ~10 calls a
+        job). The build is one scan, done only when a trigger is missing: a new
+        or pre-upgrade database. It runs in one IMMEDIATE transaction, so no
+        write can land between the scan and the triggers going live, and a
+        second process opening the database at the same time finds it done.
+        """
+        conn = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
+        try:
+            names = set(self._LEDGER_TOTALS_TRIGGERS)
+
+            def installed() -> bool:
+                rows = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+                ).fetchall()
+                return names <= {r[0] for r in rows}
+
+            if installed():
+                return
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if not installed():
+                    for name in names:
+                        conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+                    conn.execute("DROP TABLE IF EXISTS ledger_totals")
+                    conn.execute(
+                        "CREATE TABLE ledger_totals ("
+                        "kind TEXT PRIMARY KEY, total_cents INTEGER NOT NULL)"
+                    )
+                    conn.execute(
+                        "INSERT INTO ledger_totals (kind, total_cents) "
+                        "SELECT kind, SUM(amount_cents) FROM ledger GROUP BY kind"
+                    )
+                    for sql in self._LEDGER_TOTALS_TRIGGERS.values():
+                        conn.execute(sql)
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()

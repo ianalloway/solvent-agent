@@ -332,12 +332,9 @@ class StageRunner(_PaymentStagesMixin, _FulfillStagesMixin):
 
             quote_obj = Quote(**{k: q_data[k] for k in q_data if k in Quote.__dataclass_fields__})
             paid = {"stripe_ref": None, "amount_cents": q_data.get("price_cents")}
-            rev = self.t.entries
-            for e in rev:
-                if e.job_id == job_id and e.kind == "revenue":
-                    paid["stripe_ref"] = e.stripe_ref
-                    paid["amount_cents"] = e.amount_cents
-                    break
+            for e in self.t.entries_for_job(job_id, kind="revenue")[:1]:
+                paid["stripe_ref"] = e.stripe_ref
+                paid["amount_cents"] = e.amount_cents
             return self._stage_fulfill_and_book(job, quote_obj, paid)
         return self.run_job(job)
 
@@ -513,11 +510,9 @@ class StageRunner(_PaymentStagesMixin, _FulfillStagesMixin):
 
                 quote_obj = _quote(job, self.pricing)
             paid = {"stripe_ref": None, "amount_cents": q_data.get("price_cents", 0)}
-            for e in self.t.entries:
-                if e.job_id == job_id and e.kind == "revenue":
-                    paid["stripe_ref"] = e.stripe_ref
-                    paid["amount_cents"] = e.amount_cents
-                    break
+            for e in self.t.entries_for_job(job_id, kind="revenue")[:1]:
+                paid["stripe_ref"] = e.stripe_ref
+                paid["amount_cents"] = e.amount_cents
             # Clear previous failed stage records so fulfill runs fresh
             return self._stage_fulfill_and_book(job, quote_obj, paid)
 
