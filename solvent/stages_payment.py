@@ -107,18 +107,17 @@ class _PaymentStagesMixin:
 
         with self.t.lock():
             if self.t.job_has_revenue(job_id):
-                for entry in self.t.entries:
-                    if entry.job_id == job_id and entry.kind == "revenue":
-                        result = {
-                            "paid": True,
-                            "rail": rail,
-                            "stripe_ref": entry.stripe_ref,
-                            "payment_ref": entry.resolved_payment_ref(),
-                            "checkout_session_id": entry.stripe_session_id or session_id,
-                            "amount_cents": entry.amount_cents,
-                        }
-                        self._persist_paid_state(job_id, checkout, key, result)
-                        return result
+                for entry in self.t.entries_for_job(job_id, kind="revenue")[:1]:
+                    result = {
+                        "paid": True,
+                        "rail": rail,
+                        "stripe_ref": entry.stripe_ref,
+                        "payment_ref": entry.resolved_payment_ref(),
+                        "checkout_session_id": entry.stripe_session_id or session_id,
+                        "amount_cents": entry.amount_cents,
+                    }
+                    self._persist_paid_state(job_id, checkout, key, result)
+                    return result
 
         link = {
             "id": session_id,
@@ -172,18 +171,17 @@ class _PaymentStagesMixin:
             # Re-check under the lock: a concurrent webhook/worker may have
             # booked this payment between the fast-path check above and here.
             if self.t.job_has_revenue(job_id):
-                for e in self.t.entries:
-                    if e.job_id == job_id and e.kind == "revenue":
-                        result = {
-                            "paid": True,
-                            "rail": rail,
-                            "stripe_ref": e.stripe_ref,
-                            "payment_ref": e.payment_ref or e.stripe_ref,
-                            "checkout_session_id": e.stripe_session_id or session_id,
-                            "amount_cents": e.amount_cents,
-                        }
-                        self._persist_paid_state(job_id, checkout, key, result)
-                        return result
+                for e in self.t.entries_for_job(job_id, kind="revenue")[:1]:
+                    result = {
+                        "paid": True,
+                        "rail": rail,
+                        "stripe_ref": e.stripe_ref,
+                        "payment_ref": e.payment_ref or e.stripe_ref,
+                        "checkout_session_id": e.stripe_session_id or session_id,
+                        "amount_cents": e.amount_cents,
+                    }
+                    self._persist_paid_state(job_id, checkout, key, result)
+                    return result
             self.t.earn(
                 payment["amount_cents"],
                 f"Payment for {job_id}",

@@ -18,6 +18,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ### Changed
 - Spend checks compute their 24h, hourly and per-job totals in SQL instead of loading the whole ledger four times under the treasury lock: about 16 ms instead of 2 s per check at 100,000 ledger entries. Two ledger indexes are added on startup.
+- The job stages read a job's revenue and expenses with per-job SQL queries (`Treasury.entries_for_job`, `expense_aggregate`) instead of loading the whole ledger four or five times per job, partly under the treasury lock. One job end to end at 100,000 ledger entries: about 110 ms instead of 1.3 s. Resuming a paid job: about 40 ms instead of 1.7 s.
 - A mistyped command (`solvent stauts`) says "unknown command", suggests the closest one, and exits 2, instead of an argparse error about `__main__.py`.
 - A spend above `approval_threshold_cents` now parks the paid job as `awaiting_approval` instead of failing it and refunding the customer. Its fulfilment is cached and every spend it still owes above the threshold is requested at once: approving resumes the job (the vendors are paid and the brief delivered, without redoing the model work), and denying refunds the customer through the usual failed-spend path. With a real treasury, the default approver now reads the operator's recorded decisions (still read-only, holding anything undecided).
 - Package metadata declares the license as an SPDX expression (`License-Expression: MIT`) and needs `setuptools>=77` to build. Installing is unaffected.

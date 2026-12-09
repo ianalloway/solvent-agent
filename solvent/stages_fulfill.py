@@ -59,11 +59,7 @@ class _FulfillStagesMixin:
         # Live adapters already booked their charges. Account only for the
         # remainder (offline/simulated resources), never use the existence of
         # one charge to skip an entire vendor.
-        charges = [
-            e
-            for e in self.t.entries
-            if e.kind == "expense" and e.job_id == job_id and e.vendor == vendor
-        ]
+        charges = self.t.entries_for_job(job_id, kind="expense", vendor=vendor)
         booked = sum(e.amount_cents for e in charges)
         # Quote resource usage is a conservative allowance. Live adapters settle
         # actual/ambiguous charges themselves; do not pay the unused quote
@@ -238,10 +234,8 @@ class _FulfillStagesMixin:
 
             # Include conservative charges for failed/unknown live attempts,
             # which may not appear in the successful completion's usage report.
-            result["actual_cost_cents"] = sum(
-                e.amount_cents
-                for e in self.t.entries
-                if e.kind == "expense" and e.job_id == job_id and e.vendor != REFUND_VENDOR
+            result["actual_cost_cents"] = self.t.expense_aggregate(
+                job_id=job_id, exclude_vendor=REFUND_VENDOR
             )
             cogs = service.reconcile_cogs(q, result)
             self.t.upsert_metrics(

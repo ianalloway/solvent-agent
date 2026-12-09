@@ -30,7 +30,8 @@ from .treasury_sessions import _SessionsMixin
 
 DB_PATH = _db_path()
 
-#: "No filter" for :meth:`Treasury.expense_aggregate` (``None`` means no job id).
+#: "No filter" for :meth:`Treasury.expense_aggregate` and :meth:`Treasury.entries_for_job`
+#: (``None`` means no job id / no vendor).
 _UNSET: Any = object()
 
 EntryKind = Literal["revenue", "expense", "capital"]
@@ -161,30 +162,33 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
     def _load(self) -> None:
         pass
 
+    _ENTRY_COLUMNS = (
+        "id, kind, amount_cents, memo, job_id, vendor, stripe_ref, "
+        "stripe_session_id, stripe_link_id, payment_ref, ts"
+    )
+
+    @staticmethod
+    def _entry(row: sqlite3.Row) -> LedgerEntry:
+        return LedgerEntry(
+            id=row["id"],
+            kind=row["kind"],
+            amount_cents=row["amount_cents"],
+            memo=row["memo"],
+            job_id=row["job_id"],
+            vendor=row["vendor"],
+            stripe_ref=row["stripe_ref"],
+            stripe_session_id=row["stripe_session_id"],
+            stripe_link_id=row["stripe_link_id"],
+            payment_ref=row["payment_ref"] if "payment_ref" in row.keys() else None,
+            ts=row["ts"],
+        )
+
     def _load_locked(self) -> list[LedgerEntry]:
         with self._conn() as conn:
-            cursor = conn.execute(
-                "SELECT id, kind, amount_cents, memo, job_id, vendor, stripe_ref, "
-                "stripe_session_id, stripe_link_id, payment_ref, ts "
-                "FROM ledger ORDER BY ts ASC, id ASC"
-            )
-            rows = cursor.fetchall()
-            return [
-                LedgerEntry(
-                    id=row["id"],
-                    kind=row["kind"],
-                    amount_cents=row["amount_cents"],
-                    memo=row["memo"],
-                    job_id=row["job_id"],
-                    vendor=row["vendor"],
-                    stripe_ref=row["stripe_ref"],
-                    stripe_session_id=row["stripe_session_id"],
-                    stripe_link_id=row["stripe_link_id"],
-                    payment_ref=row["payment_ref"] if "payment_ref" in row.keys() else None,
-                    ts=row["ts"],
-                )
-                for row in rows
-            ]
+            rows = conn.execute(
+                f"SELECT {self._ENTRY_COLUMNS} FROM ledger ORDER BY ts ASC, id ASC"
+            ).fetchall()
+            return [self._entry(row) for row in rows]
 
     def _save(self) -> None:
         pass
@@ -193,6 +197,34 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
     def entries(self) -> list[LedgerEntry]:
         with self.lock():
             return self._load_locked()
+
+    def entries_for_job(
+        self, job_id: str | None, kind: EntryKind | None = None, vendor: Any = _UNSET
+    ) -> list[LedgerEntry]:
+        """One job's ledger entries, in ledger order, selected in SQL.
+
+        The same rows, in the same order, as filtering :attr:`entries` with
+        ``e.job_id == job_id`` (and ``e.kind == kind``, ``e.vendor == vendor``
+        when given), without loading the whole ledger. As with ``==``,
+        ``job_id=None`` / ``vendor=None`` select rows with no job id / vendor;
+        ``kind=None`` and an omitted ``vendor`` do not filter.
+        """
+        clauses, params = ["job_id IS ?"], [job_id]
+        if kind is not None:
+            # Unary + keeps the planner on ledger_job: without ANALYZE stats it
+            # would otherwise pick ledger_kind_ts and walk every row of a kind.
+            clauses.append("+kind = ?")
+            params.append(kind)
+        if vendor is not _UNSET:
+            clauses.append("vendor IS ?")
+            params.append(vendor)
+        with self.lock(), self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT {self._ENTRY_COLUMNS} FROM ledger WHERE {' AND '.join(clauses)} "
+                "ORDER BY ts ASC, id ASC",
+                params,
+            ).fetchall()
+            return [self._entry(row) for row in rows]
 
     def reset(self) -> None:
         """Clear the ledger and jobs table."""
