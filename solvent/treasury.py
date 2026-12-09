@@ -363,6 +363,40 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
                 """).fetchone()
             return row["bal"] or 0
 
+    def ledger_totals_drift(self) -> dict[str, tuple[int, int]]:
+        """Kinds whose running total differs from the ledger: ``{kind: (running, actual)}``.
+
+        Empty when ``ledger_totals`` agrees with ``SUM(amount_cents) GROUP BY kind``,
+        which the triggers keep true. One full scan: a check for ``solvent doctor``,
+        not a hot path.
+        """
+        with self.lock(), self._conn() as conn:
+            actual = {
+                r[0]: r[1]
+                for r in conn.execute("SELECT kind, SUM(amount_cents) FROM ledger GROUP BY kind")
+            }
+            running = {
+                r[0]: r[1] for r in conn.execute("SELECT kind, total_cents FROM ledger_totals")
+            }
+        kinds = set(actual) | set(running)
+        drift = {k: (running.get(k, 0) or 0, actual.get(k, 0) or 0) for k in kinds}
+        return {k: v for k, v in drift.items() if v[0] != v[1]}
+
+    def rebuild_ledger_totals(self) -> dict[str, tuple[int, int]]:
+        """Recompute ``ledger_totals`` from the ledger; returns the drift it repaired.
+
+        Runs in one IMMEDIATE transaction, so no write lands between the scan and
+        the new totals.
+        """
+        before = self.ledger_totals_drift()
+        with self.lock(), self._conn() as conn, conn:
+            conn.execute("DELETE FROM ledger_totals")
+            conn.execute(
+                "INSERT INTO ledger_totals (kind, total_cents) "
+                "SELECT kind, SUM(amount_cents) FROM ledger GROUP BY kind"
+            )
+        return before
+
     def _kind_total(self, kind: str) -> int:
         with self.lock(), self._conn() as conn:
             row = conn.execute(

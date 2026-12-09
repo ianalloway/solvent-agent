@@ -52,6 +52,20 @@ def run_checks() -> list[dict]:
     home = base_dir()
     ddir = data_dir()
     add("data_home", os.access(ddir, os.W_OK), f"{home}  (set SOLVENT_HOME to relocate)")
+    try:
+        drift = t.ledger_totals_drift()
+    except Exception as exc:  # pragma: no cover - an unreadable ledger fails elsewhere too
+        drift = {"?": (0, 0)}
+        detail = f"could not compare ({type(exc).__name__})"
+    else:
+        detail = (
+            "balance totals match the ledger"
+            if not drift
+            else "running totals differ from the ledger for "
+            + ", ".join(f"{k} ({run} vs {real})" for k, (run, real) in sorted(drift.items()))
+            + "; run `solvent reconcile --rebuild-totals`"
+        )
+    add("ledger_totals", not drift, detail)
     policy_path = config_path("spend_policy.json")
     from .guardrails import load_spend_policy
 
