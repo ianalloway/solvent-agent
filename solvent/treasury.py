@@ -347,16 +347,28 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
 
     # ---- reads -------------------------------------------------------
     def balance_cents(self) -> int:
+        """Revenue and capital less everything else, from the running totals.
+
+        Equal to summing the ledger (``ledger_totals`` is kept by triggers; see
+        ``_ensure_ledger_totals``) without reading every row.
+        """
         with self.lock(), self._conn() as conn:
             row = conn.execute("""
                     SELECT SUM(
-                        CASE WHEN kind IN ('revenue', 'capital') THEN amount_cents
-                             ELSE -amount_cents
+                        CASE WHEN kind IN ('revenue', 'capital') THEN total_cents
+                             ELSE -total_cents
                         END
                     ) as bal
-                    FROM ledger
+                    FROM ledger_totals
                 """).fetchone()
             return row["bal"] or 0
+
+    def _kind_total(self, kind: str) -> int:
+        with self.lock(), self._conn() as conn:
+            row = conn.execute(
+                "SELECT total_cents FROM ledger_totals WHERE kind = ?", (kind,)
+            ).fetchone()
+            return (row["total_cents"] if row else 0) or 0
 
     def expense_aggregate(
         self,
@@ -395,25 +407,13 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
             return int(row[0])
 
     def revenue_cents(self) -> int:
-        with self.lock(), self._conn() as conn:
-            row = conn.execute(
-                "SELECT SUM(amount_cents) as s FROM ledger WHERE kind = 'revenue'"
-            ).fetchone()
-            return row["s"] or 0
+        return self._kind_total("revenue")
 
     def expense_cents(self) -> int:
-        with self.lock(), self._conn() as conn:
-            row = conn.execute(
-                "SELECT SUM(amount_cents) as s FROM ledger WHERE kind = 'expense'"
-            ).fetchone()
-            return row["s"] or 0
+        return self._kind_total("expense")
 
     def capital_cents(self) -> int:
-        with self.lock(), self._conn() as conn:
-            row = conn.execute(
-                "SELECT SUM(amount_cents) as s FROM ledger WHERE kind = 'capital'"
-            ).fetchone()
-            return row["s"] or 0
+        return self._kind_total("capital")
 
     def net_profit_cents(self) -> int:
         """Profit excludes seed capital — it is revenue minus operating spend."""
