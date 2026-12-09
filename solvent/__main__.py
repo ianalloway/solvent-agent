@@ -59,6 +59,51 @@ Run `solvent <command> --help` where supported for command-specific options.
 """
 
 
+#: Every subcommand ``main`` dispatches (tests keep this in sync with the chain).
+COMMANDS = (
+    "alerts",
+    "approvals",
+    "backlog",
+    "backup",
+    "capacity",
+    "checkouts",
+    "config",
+    "connect",
+    "costs",
+    "customers",
+    "doctor",
+    "export",
+    "finance",
+    "funnel",
+    "guardrails",
+    "help",
+    "init",
+    "intake",
+    "jobs",
+    "logs",
+    "notify",
+    "optimize",
+    "pairing",
+    "products",
+    "quality",
+    "quote",
+    "reconcile",
+    "report",
+    "retry",
+    "review",
+    "serve",
+    "simulate",
+    "status",
+    "telegram",
+    "turnaround",
+    "upgrade",
+    "version",
+    "webhooks",
+    "worker",
+    "workspace",
+)
+
+
 def _print_version() -> None:
     print(f"solvent {__version__}")
 
@@ -279,6 +324,18 @@ def main() -> None:
         elif sub == "failed":
             for row in wl.list_failed():
                 print(f"  {row['event_id'][:16]} {row['event_type']} err={row['error'][:60]}")
+    elif len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+        # A word that is no command (a typo) used to reach the demo's argparse,
+        # which answered "__main__.py: error: unrecognized arguments".
+        import difflib
+
+        close = difflib.get_close_matches(sys.argv[1], COMMANDS, n=1)
+        hint = f" Did you mean `solvent {close[0]}`?" if close else ""
+        print(
+            f"solvent: unknown command {sys.argv[1][:40]!r}.{hint} Run `solvent help` for the list.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     else:
         # No subcommand: fall through to the demo / interactive CLI.
         # Update checks are opt-in only (SOLVENT_UPDATE_CHECK=1) — run
