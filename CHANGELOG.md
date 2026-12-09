@@ -7,6 +7,7 @@ All notable changes to SOLVENT are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `solvent doctor` checks that the running balance totals match the ledger (`ledger_totals`), and `solvent reconcile --rebuild-totals` recomputes them if they ever drift (for example after a hand edit of the database).
 - `solvent connect --install-skill` installs a `solvent` skill into an OpenClaw Gateway's workspace, so the Gateway's agent can quote, order and track briefs and read reports through SOLVENT's HTTP API. Plain `solvent connect` reports what the Gateway still needs. See `docs/OPENCLAW.md`.
 - `solvent doctor` gains `public_exposure`, `base_url` and `openclaw_skill` checks. `public_exposure` flags plain http on a non-local base URL, an https proxy without `SOLVENT_LOCAL_ACCESS=never`, and a dashboard token under 32 characters. `base_url` flags a saved `base_url` that silently overrides `SOLVENT_BASE_URL` for `serve`/`worker`.
 - `docs/HETZNER.md`: SOLVENT (systemd, Caddy) and an OpenClaw Gateway on one Hetzner VPS.
