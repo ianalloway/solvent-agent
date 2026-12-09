@@ -171,7 +171,21 @@ def main():
         metavar=("JOB_ID", "REFUND_ID"),
         help="verify an existing Stripe refund and settle its local pending record",
     )
+    parser.add_argument(
+        "--rebuild-totals",
+        action="store_true",
+        help="recompute the running balance totals from the ledger (see `solvent doctor`)",
+    )
     args = parser.parse_args()
+    if args.rebuild_totals:
+        repaired = Treasury().rebuild_ledger_totals()
+        print(
+            "Running totals already matched the ledger."
+            if not repaired
+            else "Rebuilt running totals: "
+            + ", ".join(f"{k} {run} -> {real}" for k, (run, real) in sorted(repaired.items()))
+        )
+        return
     if args.resolve_refund:
         try:
             print(resolve_refund(Treasury(), *args.resolve_refund))
