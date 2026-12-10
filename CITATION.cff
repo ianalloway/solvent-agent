@@ -5,9 +5,8 @@ title: "SOLVENT: a self-funding research agent with a profit gate and spend poli
 authors:
   - family-names: Alloway
     given-names: Ian
-version: "0.3.1"
-date-released: 2026-10-31
-commit: 749a3b8b003154b57337192ee901822acf68d032
-url: "https://github.com/ianalloway/solvent-agent/releases/tag/v0.3.1"
+version: "0.4.0"
+date-released: 2026-12-10
+url: "https://github.com/ianalloway/solvent-agent/releases/tag/v0.4.0"
 repository-code: "https://github.com/ianalloway/solvent-agent"
 license: MIT

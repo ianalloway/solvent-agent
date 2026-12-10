@@ -249,7 +249,7 @@ The agent was designed to demonstrate:
 ## 📖 Citation
 
 GitHub’s **Cite this repository** button exports APA or BibTeX from the
-[citation metadata](CITATION.cff). This entry cites the published v0.3.1 release.
+[citation metadata](CITATION.cff). This entry cites the published v0.4.0 release.
 If you used another version, cite its tag or commit.
 
 ```bibtex
@@ -257,8 +257,8 @@ If you used another version, cite its tag or commit.
   author  = {Alloway, Ian},
   title   = {SOLVENT: a self-funding research agent with a profit gate and spend policy},
   year    = {2026},
-  version = {0.3.1},
-  url     = {https://github.com/ianalloway/solvent-agent/releases/tag/v0.3.1}
+  version = {0.4.0},
+  url     = {https://github.com/ianalloway/solvent-agent/releases/tag/v0.4.0}
 }
 ```
 
