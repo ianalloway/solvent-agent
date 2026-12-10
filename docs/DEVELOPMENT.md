@@ -12,6 +12,22 @@ ruff check solvent tests run_demo.py
 
 Unit tests cover: pricing & margin gate · guardrail policy · treasury ledger · Stripe client (simulate + test mode) · config/onboarding.
 
+### Load test
+
+`scripts/loadtest/drive.py` starts the real app under uvicorn and the real worker
+loop as separate processes on a fresh home (Stripe's API stubbed: no key, no
+network), then sends concurrent orders, signed webhooks (some delivered three
+times at once, as Stripe retries can) and status polls. It prints latency
+percentiles and audits the database: every paid job booked exactly once at its
+price, no revenue on unpaid jobs, no running-totals drift, no 5xx. It exits
+non-zero if the audit fails.
+
+```bash
+pip install "solvent-agent[all]"
+python scripts/loadtest/drive.py 200 --lift-caps   # 200 orders, spend caps lifted
+python scripts/loadtest/drive.py 200               # default policy: ~20 jobs/hour complete
+```
+
 ---
 
 ## 📁 Repository Layout
