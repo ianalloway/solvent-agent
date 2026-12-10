@@ -63,8 +63,8 @@ customer book, brief quality and the throughput ceiling.
 
 `capacity.py` derives the jobs/day ceiling each spend rule implies and names the
 binding one; `alerts.py` runs the health sweep (cash, runway, stuck jobs, spend
-headroom, vendor exposure, blocks, unpaid pipeline, cost drift) and exits
-non-zero on critical; `export.py` closes a period on the ledger and writes the
+headroom, vendor exposure, blocks, unpaid pipeline, cost drift, balance totals
+against the ledger) and exits non-zero on critical; `export.py` closes a period on the ledger and writes the
 books as CSV or JSON.
 
 Fulfilment writes the brief as markdown, HTML and PDF (`pdf.py`, stdlib-only,
