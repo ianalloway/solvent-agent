@@ -1,0 +1,36 @@
+name: Dependency audit
+
+# Checks the pinned dependencies against the Python advisory databases, so a
+# new vulnerability in a pin shows up without anyone running pip-audit by hand.
+# A failed scheduled run is reported to the repository owner by GitHub.
+on:
+  schedule:
+    - cron: "41 6 * * 2"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - constraints.txt
+      - release-build.txt
+      - pyproject.toml
+      - .github/workflows/dependency-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: python -m pip install "pip-audit==2.10.1"
+      - name: Audit the CI and runtime pins
+        run: pip-audit --requirement constraints.txt --progress-spinner off
+      - name: Audit the release build pins
+        run: pip-audit --requirement release-build.txt --no-deps --progress-spinner off
