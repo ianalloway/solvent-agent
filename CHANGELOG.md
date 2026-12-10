@@ -6,6 +6,19 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Minor release. **Breaking:** the Nano payment rail is removed (see
+*Removed* below and `docs/NANO_SETTLE.md`); anyone with outstanding Nano jobs
+must reconcile them before upgrading. New: SOLVENT plugs into an OpenClaw
+Gateway (`solvent connect`; job pushes, health alerts, a daily digest and spend
+approvals on your phone) and backs itself up (`solvent backup`). A spend above
+the approval threshold now waits for your decision instead of refunding the
+customer. Everything else is money-path, security and performance hardening,
+with no config changes required for Stripe or simulation users. Seeded
+simulation/optimization results that involved declined jobs should be
+regenerated.
+
 ### Added
 - `solvent doctor` checks that the running balance totals match the ledger (`ledger_totals`), and `solvent reconcile --rebuild-totals` recomputes them if they ever drift (for example after a hand edit of the database).
 - `solvent connect --install-skill` installs a `solvent` skill into an OpenClaw Gateway's workspace, so the Gateway's agent can quote, order and track briefs and read reports through SOLVENT's HTTP API. Plain `solvent connect` reports what the Gateway still needs. See `docs/OPENCLAW.md`.
@@ -37,20 +50,6 @@ All notable changes to SOLVENT are recorded here. The format follows
 - `solvent backup --verify` and `--restore` report a malformed manifest as a problem instead of crashing with a traceback.
 - `solvent connect --install-skill` writes the skill atomically, so a running Gateway never reads a half-written `SKILL.md`, and `--force` replaces a symlink at the skill path instead of writing through it.
 - The `solvent doctor` install hint quotes `"solvent-agent[all]"`, which zsh otherwise treats as a glob.
-
-### Removed
-- The `gateway_password_enabled` config field, which nothing read. `SOLVENT_GATEWAY_PASSWORD` is the setting.
-
-## [0.4.0] - 2026-11-15
-
-Minor release. **Breaking:** the Nano payment rail is removed (see
-*Removed* below and `docs/NANO_SETTLE.md`); anyone with outstanding Nano jobs
-must reconcile them before upgrading. Everything else is money-path and
-security hardening, with no config changes required for Stripe or simulation
-users. Seeded simulation/optimization results that involved declined jobs
-should be regenerated.
-
-### Fixed
 - The gateway password on `POST /api/pair/verify` is attempt-limited: it was checked before the pairing limiter and wrong passwords were never counted, so it could be guessed without limit. After 5 wrong passwords from one peer (or 60 overall) requests are refused with `429` without comparing the password.
 - Checkout expiry requires confirmed Stripe closure and retains the original session; API errors and missing credentials no longer abandon payable jobs. Delayed payment success/failure events are handled, and valid terminal-job payments are atomically booked with a full refund hold without restarting fulfillment.
 - Cancelled jobs stay terminal across recovery, stale workers, payment-state repair and refund holds. Operator cancellation serializes with an active fulfillment attempt and rechecks its outcome before cancelling.
@@ -61,6 +60,7 @@ should be regenerated.
 - Non-integer amounts (dollar floats like `4.99`, strings, bools) are rejected with `amount_type` by the guardrails and by Stripe checkout/price creation.
 
 ### Removed
+- The `gateway_password_enabled` config field, which nothing read. `SOLVENT_GATEWAY_PASSWORD` is the setting.
 - Retire the Nano payment and custody rail, its HTTP endpoints, CLI/tools, configuration and demo toggles. Stripe test-mode and offline simulation remain supported. Historical ledger, invoice and JSON records are retained; outstanding Nano jobs require operator reconciliation. See `docs/NANO_SETTLE.md`. No automated Nano payouts or refunds are performed.
 
 ## [0.3.1] - 2026-10-31
