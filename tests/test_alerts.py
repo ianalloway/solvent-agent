@@ -15,6 +15,7 @@ from solvent.alerts import (
     check_blocked_spends,
     check_cash,
     check_cost_model,
+    check_ledger_totals,
     check_spend_headroom,
     check_stuck_jobs,
     check_unpaid_pipeline,
@@ -176,6 +177,32 @@ def test_no_history_is_not_an_alert(treasury):
     assert check_cost_model(treasury).severity == OK
 
 
+# --- balance totals ---------------------------------------------------------
+
+
+def test_ledger_totals_that_match_are_ok(treasury):
+    treasury.spend(700, "x", vendor="nvidia-nemotron")
+    assert check_ledger_totals(treasury).severity == OK
+
+
+def test_ledger_totals_that_drift_are_critical_until_rebuilt(treasury):
+    import sqlite3
+
+    with sqlite3.connect(treasury.path) as conn:  # a hand edit that bypassed the triggers
+        conn.execute(
+            "UPDATE ledger_totals SET total_cents = total_cents + 250 WHERE kind = 'capital'"
+        )
+    alert = check_ledger_totals(treasury)
+    assert alert.severity == CRITICAL
+    assert "capital $1,002.50 recorded vs $1,000.00 in the ledger" in alert.message
+    assert "solvent reconcile --rebuild-totals" in alert.action
+    sweep = summarise(run_checks(treasury))
+    assert sweep["severity"] == CRITICAL
+
+    treasury.rebuild_ledger_totals()
+    assert check_ledger_totals(treasury).severity == OK
+
+
 # --- the sweep --------------------------------------------------------------
 
 
@@ -183,6 +210,7 @@ def test_run_checks_covers_every_check(treasury):
     alerts = run_checks(treasury)
     assert {a.check for a in alerts} == {
         "cash",
+        "ledger_totals",
         "stuck_jobs",
         "approvals",
         "spend_headroom",

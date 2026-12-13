@@ -106,6 +106,30 @@ def check_cash(t: Treasury) -> Alert:
     return Alert("cash", OK, f"balance {fmt(balance)}, {state.get('status', 'idle')}")
 
 
+def check_ledger_totals(t: Treasury) -> Alert:
+    """The running totals behind ``balance_cents`` against a fresh sum of the ledger.
+
+    Triggers keep them equal; a difference means something wrote around them
+    (a hand edit, a restore of a doctored file). Every balance figure is then
+    wrong (cash, runway, the reserve the spend guard holds back), so it is
+    critical. One scan of the ledger: fine for a sweep, not for a hot path.
+    """
+    drift = t.ledger_totals_drift()
+    if not drift:
+        return Alert("ledger_totals", OK, "balance totals match the ledger")
+    parts = ", ".join(
+        f"{kind} {fmt(running)} recorded vs {fmt(actual)} in the ledger"
+        for kind, (running, actual) in sorted(drift.items())
+    )
+    return Alert(
+        "ledger_totals",
+        CRITICAL,
+        f"the running balance totals disagree with the ledger: {parts}",
+        "Run `solvent reconcile --rebuild-totals`, then find what wrote to the "
+        "database around SOLVENT.",
+    )
+
+
 def check_cost_model(t: Treasury) -> Alert:
     """Realized COGS against the cost model the gate quotes from."""
     drift = cost_drift(t)
@@ -276,6 +300,7 @@ def check_approvals(t: Treasury, *, now: float | None = None) -> Alert:
 #: Every check, in report order.
 CHECKS: tuple[tuple[str, Callable[[Treasury], Alert]], ...] = (
     ("cash", check_cash),
+    ("ledger_totals", check_ledger_totals),
     ("stuck_jobs", check_stuck_jobs),
     ("approvals", check_approvals),
     ("spend_headroom", check_spend_headroom),

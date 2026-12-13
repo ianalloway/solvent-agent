@@ -6,6 +6,9 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.
+
 ## [0.4.0] - 2026-12-10
 
 Minor release. **Breaking:** the Nano payment rail is removed (see
