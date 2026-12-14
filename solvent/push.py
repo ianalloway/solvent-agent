@@ -318,7 +318,7 @@ def digest_time(env: Mapping[str, str] | None = None) -> tuple[int, int] | None:
 def digest_text(treasury: Treasury, now: float | None = None) -> str:
     """The last 24 hours of business in one message: counts and amounts only."""
     from .approvals import pending
-    from .finance import runway
+    from .finance import treasury_runway
     from .guardrails import load_spend_policy
     from .treasury import REFUND_VENDOR
 
@@ -335,7 +335,7 @@ def digest_text(treasury: Treasury, now: float | None = None) -> str:
         f"{len(refunds)} refunded ({fmt(sum(e.amount_cents for e in refunds))}), "
         f"vendor spend {fmt(spend)}. Balance {fmt(treasury.balance_cents())}"
     )
-    state = runway(treasury.entries, reserve_cents=load_spend_policy().min_reserve_cents)
+    state = treasury_runway(treasury, reserve_cents=load_spend_policy().min_reserve_cents)
     if state.get("status") == "burning" and state.get("runway_days") is not None:
         text += f", {state['runway_days']} days of runway"
     elif state.get("status") == "cashflow_positive":

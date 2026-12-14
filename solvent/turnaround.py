@@ -56,11 +56,9 @@ def measure(treasury: Treasury | None = None) -> list[dict[str, Any]]:
     """Paid-to-delivered seconds for every delivered job, oldest first."""
     t = treasury or Treasury()
 
-    paid_at: dict[str, float] = {}
-    for entry in t.entries:
-        if entry.kind == "revenue" and entry.job_id:
-            # The first payment is when the clock starts.
-            paid_at[entry.job_id] = min(paid_at.get(entry.job_id, entry.ts), entry.ts)
+    # The first payment is when the clock starts. In ledger order, so ties
+    # in paid_at keep the order the full scan gave them.
+    paid_at = dict(t.first_payment_times())
 
     # A redelivery is the latest point the customer actually waited for.
     delivered_at = t.latest_stage_times("delivered")

@@ -6,6 +6,9 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The health sweep (`solvent alerts`, and the worker's every 15 minutes) no longer loads the whole ledger three times. Runway, measured turnaround and the capacity model's unit costs come from SQL aggregates and the running totals: about 200 ms instead of 1.3 s a sweep at 100,000 ledger entries. The daily digest's runway line uses the same path. `solvent capacity --json` may list `per_vendor_cents` in a different order (by each vendor's first spend); every figure is unchanged.
+
 ### Added
 - `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.
 

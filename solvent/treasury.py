@@ -397,6 +397,84 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
             )
         return before
 
+    def operating_span(self) -> dict[str, Any]:
+        """What runway needs from the ledger, without reading its rows.
+
+        ``balance`` and ``net`` (revenue less expenses) come from the running
+        totals; ``first``/``last`` are the earliest and latest revenue or
+        expense timestamps, from the ``(kind, ts)`` index. ``first`` is None when
+        the ledger has no revenue or expense at all. Equal to the same figures
+        summed over :attr:`entries` (see ``tests/test_sweep_scans_sql.py``).
+        """
+        with self.lock(), self._conn() as conn:
+            times = [
+                conn.execute(
+                    "SELECT MIN(ts), MAX(ts) FROM ledger WHERE kind = ?", (kind,)
+                ).fetchone()
+                for kind in ("revenue", "expense")
+            ]
+        firsts = [t[0] for t in times if t[0] is not None]
+        lasts = [t[1] for t in times if t[1] is not None]
+        return {
+            "balance": self.balance_cents(),
+            "net": self._kind_total("revenue") - self._kind_total("expense"),
+            "first": min(firsts) if firsts else None,
+            "last": max(lasts) if lasts else None,
+        }
+
+    def first_payment_times(self) -> list[tuple[str, float]]:
+        """``(job_id, ts)`` of each job's earliest revenue entry, in ledger order.
+
+        Jobs come in the order their first revenue entry appears in
+        :attr:`entries` (``ts``, then ``id``), so a stable sort on the time keeps
+        ties exactly as the scan did. Entries with no or an empty job id are
+        skipped, as ``if entry.job_id`` skipped them.
+        """
+        with self.lock(), self._conn() as conn:
+            rows = conn.execute(
+                """
+                WITH paid AS (
+                    SELECT job_id, MIN(ts) AS ts FROM ledger
+                    WHERE kind = 'revenue' AND job_id IS NOT NULL AND job_id != ''
+                    GROUP BY job_id
+                )
+                SELECT paid.job_id, paid.ts, (
+                    SELECT MIN(l.id) FROM ledger l
+                    WHERE l.job_id = paid.job_id AND +l.kind = 'revenue' AND l.ts = paid.ts
+                ) AS first_id
+                FROM paid ORDER BY paid.ts, first_id
+                """
+            ).fetchall()
+            return [(row[0], row[1]) for row in rows]
+
+    def job_vendor_costs(self, exclude_vendor: str) -> dict[str, Any]:
+        """Operating spend attributed to jobs, by vendor, for the capacity model.
+
+        Counts expenses with a job id and a vendor (both non-empty) other than
+        ``exclude_vendor``: per-vendor totals (vendors in order of first spend),
+        the number of distinct jobs, and of distinct (job, vendor) pairs.
+        """
+        where = (
+            "kind = 'expense' AND job_id IS NOT NULL AND job_id != '' "
+            "AND vendor IS NOT NULL AND vendor != '' AND vendor != ?"
+        )
+        with self.lock(), self._conn() as conn:
+            vendors = conn.execute(
+                f"SELECT vendor, SUM(amount_cents) FROM ledger WHERE {where} "
+                "GROUP BY vendor ORDER BY MIN(ts), vendor",
+                (exclude_vendor,),
+            ).fetchall()
+            jobs, pairs = conn.execute(
+                f"SELECT COUNT(DISTINCT job_id), COUNT(*) FROM "
+                f"(SELECT job_id FROM ledger WHERE {where} GROUP BY job_id, vendor)",
+                (exclude_vendor,),
+            ).fetchone()
+        return {
+            "vendor_cents": {row[0]: row[1] for row in vendors},
+            "jobs": jobs,
+            "pairs": pairs,
+        }
+
     def _kind_total(self, kind: str) -> int:
         with self.lock(), self._conn() as conn:
             row = conn.execute(
