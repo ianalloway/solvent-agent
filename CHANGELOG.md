@@ -12,6 +12,10 @@ All notable changes to SOLVENT are recorded here. The format follows
 ### Changed
 - The Stripe webhook books the payment and replies before the brief is written. Fulfilment used to run inside the webhook request, on the event loop: Stripe waited (and retries slow webhooks) and every other request queued behind it. It now runs after the reply, at most two at a time inside `serve`, with the worker taking the rest. In the load test (`scripts/loadtest/drive.py 200 --lift-caps`), the median webhook reply went from 1.3 s to 0.3–0.5 s and the median status poll from 1 s to under 60 ms.
 
+### Fixed
+- The `ledger_totals` alert reads the ledger sum and the running totals from one snapshot. A write landing between two separate reads could look like drift and raise a false critical alert.
+- Python 3.13 is tested in CI and listed in the package classifiers.
+
 ## [0.4.0] - 2026-12-10
 
 Minor release. **Breaking:** the Nano payment rail is removed (see

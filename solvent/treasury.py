@@ -371,13 +371,22 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
         not a hot path.
         """
         with self.lock(), self._conn() as conn:
-            actual = {
-                r[0]: r[1]
-                for r in conn.execute("SELECT kind, SUM(amount_cents) FROM ledger GROUP BY kind")
-            }
-            running = {
-                r[0]: r[1] for r in conn.execute("SELECT kind, total_cents FROM ledger_totals")
-            }
+            # One read transaction: both sums come from the same snapshot, so a
+            # write landing between them (from a writer that does not take this
+            # lock) cannot show up as drift and raise a false critical alert.
+            conn.execute("BEGIN")
+            try:
+                actual = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        "SELECT kind, SUM(amount_cents) FROM ledger GROUP BY kind"
+                    )
+                }
+                running = {
+                    r[0]: r[1] for r in conn.execute("SELECT kind, total_cents FROM ledger_totals")
+                }
+            finally:
+                conn.execute("COMMIT")
         kinds = set(actual) | set(running)
         drift = {k: (running.get(k, 0) or 0, actual.get(k, 0) or 0) for k in kinds}
         return {k: v for k, v in drift.items() if v[0] != v[1]}

@@ -62,32 +62,44 @@ class TestReconcileDuplicateDetection(unittest.TestCase):
 
 
 class TestReconcileLiveKeyRefusal(unittest.TestCase):
-    def _report_with_key(self, key):
-        import os as _os
+    """Live keys never reach Stripe; a test key does, through a mocked SDK.
 
-        old = _os.environ.get("STRIPE_API_KEY")
-        _os.environ["STRIPE_API_KEY"] = key
-        try:
+    The Stripe SDK is mocked: CI installs the ``stripe`` extra, and an unmocked
+    test key used to send real requests to api.stripe.com.
+    """
+
+    def setUp(self):
+        self._sdk = mock.MagicMock()
+        self._sdk.PaymentIntent.list.return_value.auto_paging_iter.return_value = []
+        self._sdk.Refund.list.return_value.auto_paging_iter.return_value = []
+        patches = [
+            mock.patch("solvent.reconcile.stripe_sdk", self._sdk),
+            mock.patch("solvent.reconcile._HAS_STRIPE", True),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _report_with_key(self, key):
+        with mock.patch.dict("os.environ", {"STRIPE_API_KEY": key}):
             return reconcile(Treasury())
-        finally:
-            if old is None:
-                _os.environ.pop("STRIPE_API_KEY", None)
-            else:
-                _os.environ["STRIPE_API_KEY"] = old
 
     def test_standard_live_key_refused(self):
         report = self._report_with_key("sk_live_confidential")
         self.assertEqual(report["mode"], "ledger_only")
+        self._sdk.PaymentIntent.list.assert_not_called()
 
     def test_restricted_live_key_refused(self):
         # rk_live_ (restricted key) must also be refused, not fall through to the live API.
         report = self._report_with_key("rk_live_confidential")
         self.assertEqual(report["mode"], "ledger_only")
+        self._sdk.PaymentIntent.list.assert_not_called()
 
     def test_test_key_allows_full_mode(self):
         report = self._report_with_key("sk_test_confidential")
-        # No Stripe SDK available / network in tests → ledger_only or full, but never a live call.
-        self.assertIn(report["mode"], ("ledger_only", "full"))
+        self.assertEqual(report["mode"], "full")
+        self.assertEqual(self._sdk.api_key, "sk_test_confidential")
+        self._sdk.PaymentIntent.list.assert_called_once()
 
 
 class TestReconcileStripeIntegration(unittest.TestCase):
