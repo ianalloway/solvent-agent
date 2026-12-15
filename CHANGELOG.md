@@ -11,8 +11,6 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ### Changed
 - The Stripe webhook books the payment and replies before the brief is written. Fulfilment used to run inside the webhook request, on the event loop: Stripe waited (and retries slow webhooks) and every other request queued behind it. It now runs after the reply, at most two at a time inside `serve`, with the worker taking the rest. In the load test (`scripts/loadtest/drive.py 200 --lift-caps`), the median webhook reply went from 1.3 s to 0.3–0.5 s and the median status poll from 1 s to under 60 ms.
-
-### Changed
 - A paid job whose vendor spend is blocked only by a rolling-window limit (the hourly payment cap, the daily budget or a vendor's daily cap) is held and retried every 15 minutes instead of refunded. Those limits free up as time passes; refunding every customer who arrived after the cap was hit turned a busy hour into lost orders. In the load test at the default policy, 138 paid jobs were held and 0 refunded, against 140 refunded before. A block that waiting cannot clear (the per-transaction cap, a vendor not on the allowlist, the job budget), anything already delivered, or a job held for 24 hours is refunded as before. Each hold is a `spend_deferred` event and operator push, and a held job waits in `paid_pending_fulfill` with a `not_before` time the worker respects.
 
 ### Fixed
