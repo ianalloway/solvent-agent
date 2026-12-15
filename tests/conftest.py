@@ -74,3 +74,22 @@ def _fail_on_network_attempt(_no_network):
         tried = sorted(set(_attempts))
         _attempts.clear()
         pytest.fail(f"test tried to reach the network: {tried}; mock the client instead")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_chat_rate_limit(monkeypatch):
+    """Give each test its own chat rate limiter.
+
+    ``solvent.gateway`` builds one limiter when it is first imported, on a file
+    in whichever home was set then, and every later test shared it: chat tests
+    that all speak as ``dashboard:op`` could exhaust its 5-a-minute burst and
+    fail depending on test order. A test that imports the gateway itself gets
+    the module's limiter for its own home.
+    """
+    import sys
+
+    gateway = sys.modules.get("solvent.gateway")
+    if gateway is not None:
+        from solvent.rate_limit import RateLimiter
+
+        monkeypatch.setattr(gateway, "_rate_limiter", RateLimiter(":memory:"))

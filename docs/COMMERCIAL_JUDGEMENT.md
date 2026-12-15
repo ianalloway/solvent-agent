@@ -185,6 +185,21 @@ layer. Solvent's run inside the agent, before it calls any payment API, so they
 work in simulation and with any payment backend. They complement network-level
 controls and don't replace them.
 
+### Held for capacity — when a limit only needs time
+
+A paid job whose vendor spend is refused **only** by a rolling-window rule is
+held, not refunded. Those rules are the hourly payment cap (`spend_velocity`),
+the 24-hour budget (`daily_budget`) and a vendor's daily cap
+(`vendor_daily_budget`), and each frees up as time passes. The job goes back to
+`paid_pending_fulfill` with a `not_before` time. The worker retries its spend
+every 15 minutes, using the brief already written and cached, and emits a
+`spend_deferred` event (pushed to the operator) each time. A block that waiting
+cannot clear, such as the per-transaction cap, a vendor not on the allowlist or
+the job budget, still refunds at once. So does a job already delivered, or one
+held for 24 hours. Before this, a busy hour under the default policy (60
+payments an hour, three a job) refunded every paid customer after the
+twentieth.
+
 ### Backlog — which job to work on next
 
 A queue is not a plan. When several jobs are open and both cash and the 24h
