@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from .treasury import Treasury
 
 WORKER_STATUSES = (
@@ -15,11 +17,13 @@ WORKER_STATUSES = (
 STUCK_STATUSES = ("awaiting_payment", "in_progress", "paid_pending_fulfill", "awaiting_approval")
 
 
-def list_claimable(treasury: Treasury) -> list[dict]:
+def list_claimable(treasury: Treasury, now: float | None = None) -> list[dict]:
+    """Jobs the worker can advance now; a job held until ``not_before`` waits."""
+    now = time.time() if now is None else now
     return [
         job
         for job in treasury.list_jobs_by_status(list(WORKER_STATUSES))
-        if not treasury.is_legacy_nano_job(job["id"])
+        if not treasury.is_legacy_nano_job(job["id"]) and (job.get("not_before") or 0) <= now
     ]
 
 

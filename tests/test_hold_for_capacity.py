@@ -1,0 +1,126 @@
+"""A paid job blocked only by a rolling-window spend limit is held, not refunded.
+
+The hourly payment cap and the daily budgets free up as time passes. Refunding
+every paid customer who arrives after the cap is hit turned a busy hour into
+lost orders (the load test refunded 140 of 160). Such a job now waits and is
+retried; a block that time cannot clear is still refunded, as is a job held
+longer than MAX_HOLD_SECONDS.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+
+import pytest
+
+from solvent import service
+from solvent.agent import Solvent
+from solvent.queue import list_claimable
+from solvent.stages_fulfill import HOLD_RETRY_SECONDS, MAX_HOLD_SECONDS
+from solvent.treasury import REFUND_VENDOR
+
+from .test_approvals import JOB, home  # noqa: F401
+
+
+def _policy(shop_home, **rules):
+    (shop_home / ".solvent" / "spend_policy.json").write_text(json.dumps(rules))
+
+
+def _order(agent, job_id):
+    return agent.handle_job({"id": job_id, **JOB, "customer_email": f"{job_id}@x.test"})
+
+
+def _vendor_spends(t, job_id):
+    return [e for e in t.entries_for_job(job_id, kind="expense") if e.vendor != REFUND_VENDOR]
+
+
+def _age_ledger(t, seconds):
+    """Move every ledger entry into the past, as if time had passed."""
+    with sqlite3.connect(t.path) as conn:
+        conn.execute("UPDATE ledger SET ts = ts - ?", (seconds,))
+
+
+@pytest.fixture
+def capped(home, monkeypatch):  # noqa: F811
+    """A shop that may make only 3 vendor payments an hour (one job's worth)."""
+    _policy(home, max_txns_per_hour=3)
+    calls = []
+    real = service.fulfill
+    monkeypatch.setattr(service, "fulfill", lambda job: calls.append(job["id"]) or real(job))
+    agent = Solvent(seed_cents=50_000, fresh=True)
+    agent.fulfil_calls = calls
+    return agent
+
+
+def test_a_job_over_the_hourly_cap_is_held_not_refunded(capped):
+    assert _order(capped, "J1")["stage"] == "booked"  # uses the hour's 3 payments
+    held = _order(capped, "J2")
+    t = capped.t
+
+    assert held["stage"] == "spend_deferred"
+    assert held["rules"] == ["spend_velocity"]
+    job = t.get_job("J2")
+    assert job["status"] == "paid_pending_fulfill"
+    assert job["current_stage"] == "spend_deferred"
+    assert t.job_refund_cents("J2") == 0  # the customer keeps their order
+    assert t.job_has_revenue("J2")
+    # The worker leaves it alone until the retry time...
+    assert "J2" not in {j["id"] for j in list_claimable(t)}
+    later = time.time() + HOLD_RETRY_SECONDS + 1
+    assert "J2" in {j["id"] for j in list_claimable(t, now=later)}
+
+
+def test_a_held_job_completes_once_the_window_frees_without_refulfilling(capped):
+    _order(capped, "J1")
+    _order(capped, "J2")
+    assert capped.t.get_job("J2")["status"] == "paid_pending_fulfill"
+    _age_ledger(capped.t, 3_700)  # the hour has passed
+
+    done = capped.advance_job("J2")
+
+    assert done["stage"] == "booked"
+    assert capped.t.get_job("J2")["status"] == "completed"
+    assert len(_vendor_spends(capped.t, "J2")) == 3
+    assert capped.t.job_refund_cents("J2") == 0
+    assert capped.fulfil_calls.count("J2") == 1  # the brief was written once
+
+
+def test_a_retry_while_the_window_is_still_full_holds_again(capped):
+    _order(capped, "J1")
+    _order(capped, "J2")
+    again = capped.advance_job("J2")
+    assert again["stage"] == "spend_deferred"
+    assert capped.t.job_refund_cents("J2") == 0
+    assert capped.fulfil_calls.count("J2") == 1
+
+
+def test_a_block_time_cannot_clear_is_still_refunded(home):  # noqa: F811
+    _policy(home, max_txn_cents=1)  # no single payment can ever fit
+    agent = Solvent(seed_cents=50_000, fresh=True)
+    _order(agent, "J1")
+    assert agent.t.get_job("J1")["status"] == "failed"
+    assert agent.t.job_refund_cents("J1") == JOB["budget_cents"]
+
+
+def test_a_mixed_block_is_refunded(home):  # noqa: F811
+    _policy(home, max_txns_per_hour=0, max_txn_cents=1)
+    agent = Solvent(seed_cents=50_000, fresh=True)
+    _order(agent, "J1")
+    assert agent.t.get_job("J1")["status"] == "failed"
+    assert agent.t.job_refund_cents("J1") == JOB["budget_cents"]
+
+
+def test_a_job_held_too_long_is_refunded(capped):
+    _order(capped, "J1")
+    _order(capped, "J2")
+    t = capped.t
+    with sqlite3.connect(t.path) as conn:  # the hold began a day ago
+        conn.execute(
+            "UPDATE events SET ts = ? WHERE job_id = 'J2' AND stage = 'spend_deferred'",
+            (time.time() - MAX_HOLD_SECONDS - 60,),
+        )
+    capped.advance_job("J2")
+    assert t.get_job("J2")["status"] == "failed"
+    assert t.job_refund_cents("J2") == JOB["budget_cents"]

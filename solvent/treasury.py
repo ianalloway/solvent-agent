@@ -517,6 +517,7 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
         "retry_count",
         "job_owner_session_id",
         "public_intake",
+        "not_before",
     )
 
     def upsert_job(self, job_id: str, status: str, **kwargs) -> None:

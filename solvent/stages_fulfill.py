@@ -8,6 +8,7 @@ on the runner's ``t``, ``guard``, ``stripe``, ``pricing`` and ``_emit``.
 from __future__ import annotations
 
 import logging
+import time
 import json
 
 from . import delivery, service, spending, tools
@@ -15,6 +16,15 @@ from .guardrails import AWAITING_APPROVAL, GuardrailError
 from .resource_budget import ResourceBudget, ResourceContract, using_budget
 from .stages_payment import _base_url
 from .treasury import REFUND_VENDOR
+
+
+#: Spend rules that a wait can satisfy: each counts spend over a rolling window.
+#: A paid job blocked only by these is held for capacity instead of refunded.
+WINDOW_RULES = frozenset({"spend_velocity", "daily_budget", "vendor_daily_budget"})
+#: How long a held job waits before the worker tries its spend again.
+HOLD_RETRY_SECONDS = 15 * 60
+#: How long a job may be held in total before it is refunded after all.
+MAX_HOLD_SECONDS = 24 * 3600
 
 
 class _FulfillStagesMixin:
@@ -36,6 +46,49 @@ class _FulfillStagesMixin:
             if row.get("status") == AWAITING_APPROVAL:
                 return self._emit(stage=AWAITING_APPROVAL, job_id=job["id"])
             return self._fulfill_and_book_locked(job, q, paid)
+
+    def _hold_for_capacity(self, job_id: str, exc: Exception) -> dict | None:
+        """Hold a paid job whose spend only hit a rolling-window limit; else None.
+
+        The hourly payment cap and the daily budgets free up as time passes, so
+        refunding a paid customer for hitting one turns a busy hour into lost
+        orders. The job goes back to ``paid_pending_fulfill`` with a
+        ``not_before`` time and the worker retries it then (its fulfilment is
+        cached; only the spend is retried). A block that waiting cannot clear,
+        anything already published or delivered, or a hold older than
+        ``MAX_HOLD_SECONDS`` takes the refund path as before.
+        """
+        decision = getattr(exc, "decision", None)
+        if not isinstance(exc, GuardrailError) or decision is None or decision.allowed:
+            return None
+        rules = set(decision.rules or [decision.rule])
+        if not rules or not rules <= WINDOW_RULES:
+            return None
+        if self.t.get_stage(f"publish:{job_id}") or self.t.get_stage(f"deliver:{job_id}"):
+            return None
+        now = time.time()
+        held_since = min(
+            (e["ts"] for e in self.t.list_events(job_id) if e.get("stage") == "spend_deferred"),
+            default=now,
+        )
+        if now - held_since >= MAX_HOLD_SECONDS:
+            return None
+        retry_at = now + HOLD_RETRY_SECONDS
+        self.t.upsert_job(
+            job_id,
+            "paid_pending_fulfill",
+            current_stage="spend_deferred",
+            not_before=retry_at,
+            error_reason=f"held for spend capacity: {decision.summary}",
+        )
+        return self._emit(
+            stage="spend_deferred",
+            job_id=job_id,
+            rules=sorted(rules),
+            reason=decision.summary,
+            retry_at=retry_at,
+            held_since=held_since,
+        )
 
     def _refund_pending(self, job_id: str, reason: str = "refund outcome requires review") -> dict:
         with self.t.lock():
@@ -307,6 +360,9 @@ class _FulfillStagesMixin:
                 )
             return booked_event
         except Exception as e:
+            held = self._hold_for_capacity(job_id, e)
+            if held is not None:
+                return held
             reason = str(e)
             refund_key = f"refund:{job_id}:{payment_intent_id}"
             refund_booked = False

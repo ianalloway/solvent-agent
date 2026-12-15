@@ -9,6 +9,9 @@ All notable changes to SOLVENT are recorded here. The format follows
 ### Added
 - `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.
 
+### Changed
+- A paid job whose vendor spend is blocked only by a rolling-window limit (the hourly payment cap, the daily budget or a vendor's daily cap) is held and retried every 15 minutes instead of refunded. Those limits free up as time passes; refunding every customer who arrived after the cap was hit turned a busy hour into lost orders. In the load test at the default policy, 138 paid jobs were held and 0 refunded, against 140 refunded before. A block that waiting cannot clear (the per-transaction cap, a vendor not on the allowlist, the job budget), anything already delivered, or a job held for 24 hours is refunded as before. Each hold is a `spend_deferred` event and operator push, and a held job waits in `paid_pending_fulfill` with a `not_before` time the worker respects.
+
 ## [0.4.0] - 2026-12-10
 
 Minor release. **Breaking:** the Nano payment rail is removed (see

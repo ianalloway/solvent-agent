@@ -74,6 +74,8 @@ class _SchemaMixin:
                 ("retry_count", "INTEGER DEFAULT 0"),
                 ("job_owner_session_id", "TEXT"),
                 ("public_intake", "INTEGER"),
+                # A paid job held for spend capacity is not retried before this time.
+                ("not_before", "REAL"),
             ):
                 self._ensure_column(conn, "jobs", col, ctype)
             conn.execute("""
