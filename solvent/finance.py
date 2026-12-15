@@ -11,8 +11,9 @@ ledger into the numbers a business actually steers by:
   * a balance sparkline — the treasury's trajectory at a glance
 
 Everything is computed from ``LedgerEntry`` records, so the functions are
-pure and trivially testable without a database. Exposed on the CLI as
-``python -m solvent finance`` (alias ``report``).
+pure and trivially testable without a database. ``treasury_report`` builds the
+same report from SQL aggregates on a ``Treasury``, without loading its rows;
+that is what ``python -m solvent finance`` (alias ``report``) runs.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ _PERIODS = ("day", "week", "month")
 MIN_SPAN_DAYS = 1.0 / 24.0  # one hour
 
 _SPARK_TICKS = "▁▂▃▄▅▆▇█"
+_SERIES_BUCKETS = 40
 
 
 def _signed(e: LedgerEntry) -> int:
@@ -44,7 +46,6 @@ def income_statement(entries: Iterable[LedgerEntry]) -> dict:
     revenue = sum(e.amount_cents for e in entries if e.kind == "revenue")
     expense = sum(e.amount_cents for e in entries if e.kind == "expense")
     capital = sum(e.amount_cents for e in entries if e.kind == "capital")
-    net = revenue - expense
 
     by_vendor: dict[str, int] = {}
     for e in entries:
@@ -53,14 +54,27 @@ def income_statement(entries: Iterable[LedgerEntry]) -> dict:
                 by_vendor.get(e.vendor or "unattributed", 0) + e.amount_cents
             )
 
+    return _income_statement(
+        revenue=revenue,
+        expense=expense,
+        capital=capital,
+        balance=sum(_signed(e) for e in entries),
+        by_vendor=sorted(by_vendor.items(), key=lambda kv: kv[1], reverse=True),
+    )
+
+
+def _income_statement(
+    *, revenue: int, expense: int, capital: int, balance: int, by_vendor: list[tuple[str, int]]
+) -> dict:
+    net = revenue - expense
     return {
         "revenue_cents": revenue,
         "operating_cost_cents": expense,
         "net_profit_cents": net,
         "net_margin_pct": round(100 * net / revenue, 1) if revenue else 0.0,
         "seed_capital_cents": capital,
-        "balance_cents": sum(_signed(e) for e in entries),
-        "expense_by_vendor": dict(sorted(by_vendor.items(), key=lambda kv: kv[1], reverse=True)),
+        "balance_cents": balance,
+        "expense_by_vendor": dict(by_vendor),
     }
 
 
@@ -77,7 +91,12 @@ def unit_economics(entries: Iterable[LedgerEntry]) -> dict:
             agg["rev" if e.kind == "revenue" else "exp"] += e.amount_cents
 
     completed = [v for v in jobs.values() if v["rev"] > 0]
-    n = len(completed)
+    return _unit_economics(
+        len(completed), sum(v["rev"] for v in completed), sum(v["exp"] for v in completed)
+    )
+
+
+def _unit_economics(n: int, revenue: int, expense: int) -> dict:
     if not n:
         return {
             "completed_jobs": 0,
@@ -87,8 +106,8 @@ def unit_economics(entries: Iterable[LedgerEntry]) -> dict:
             "contribution_margin_pct": 0.0,
         }
 
-    avg_rev = sum(v["rev"] for v in completed) // n
-    avg_exp = sum(v["exp"] for v in completed) // n
+    avg_rev = revenue // n
+    avg_exp = expense // n
     avg_profit = avg_rev - avg_exp
     return {
         "completed_jobs": n,
@@ -169,7 +188,7 @@ def _runway(
     return base
 
 
-def balance_series(entries: Iterable[LedgerEntry], buckets: int = 40) -> list[int]:
+def balance_series(entries: Iterable[LedgerEntry], buckets: int = _SERIES_BUCKETS) -> list[int]:
     """Running balance over time, down-sampled to at most ``buckets`` points."""
     ordered = sorted(entries, key=lambda e: e.ts)
     running = 0
@@ -241,14 +260,39 @@ def period_pnl(entries: Iterable[LedgerEntry], period: str = "day") -> list[dict
         else:  # capital
             b["capital_cents"] += e.amount_cents
 
+    return _close_periods([buckets[key] for key in order])
+
+
+def _close_periods(buckets: list[dict]) -> list[dict]:
     running = 0
-    out = []
-    for key in order:
-        b = buckets[key]
+    for b in buckets:
         running += b["net_cents"] + b["capital_cents"]
         b["ending_balance_cents"] = running
-        out.append(b)
-    return out
+    return buckets
+
+
+def _treasury_period_pnl(days: list[tuple[int, int, int, int]], period: str) -> list[dict]:
+    """:func:`period_pnl` from per-day totals (``Treasury.daily_totals``)."""
+    if period not in _PERIODS:
+        raise ValueError(f"unknown period {period!r}; expected one of {_PERIODS}")
+    buckets: dict[str, dict] = {}
+    for day, revenue, expense, other in days:
+        key = _period_key(day * 86_400.0, period)
+        b = buckets.setdefault(
+            key,
+            {
+                "period": key,
+                "revenue_cents": 0,
+                "operating_cost_cents": 0,
+                "net_cents": 0,
+                "capital_cents": 0,
+            },
+        )
+        b["revenue_cents"] += revenue
+        b["operating_cost_cents"] += expense
+        b["net_cents"] += revenue - expense
+        b["capital_cents"] += other
+    return _close_periods(list(buckets.values()))
 
 
 def forecast(entries: Iterable[LedgerEntry], *, horizon_days: int = 30) -> dict:
@@ -261,6 +305,10 @@ def forecast(entries: Iterable[LedgerEntry], *, horizon_days: int = 30) -> dict:
     """
     entries = list(entries)
     balance = sum(_signed(e) for e in entries)
+    return _forecast(balance, [b["net_cents"] for b in period_pnl(entries, "day")], horizon_days)
+
+
+def _forecast(balance: int, nets: list[int], horizon_days: int) -> dict:
     base = {
         "horizon_days": horizon_days,
         "balance_cents": balance,
@@ -271,9 +319,6 @@ def forecast(entries: Iterable[LedgerEntry], *, horizon_days: int = 30) -> dict:
         "worst_cents": None,
         "status": "insufficient_history",
     }
-
-    daily = period_pnl(entries, "day")
-    nets = [b["net_cents"] for b in daily]
     if len(nets) < 2 or horizon_days <= 0:
         return base
 
@@ -311,6 +356,41 @@ def build_report(
         "period": period,
         "period_pnl": period_pnl(entries, period),
         "forecast": forecast(entries, horizon_days=horizon_days),
+    }
+
+
+def treasury_report(
+    treasury: Treasury,
+    *,
+    reserve_cents: int = 0,
+    period: str = "day",
+    horizon_days: int = 30,
+) -> dict:
+    """:func:`build_report` for a whole treasury, from SQL aggregates instead of every row.
+
+    Equal to ``build_report(treasury.entries, ...)`` (see
+    ``tests/test_finance_report_sql.py``); the ledger is never loaded into Python.
+    """
+    if period not in _PERIODS:
+        raise ValueError(f"unknown period {period!r}; expected one of {_PERIODS}")
+    balance = treasury.balance_cents()
+    days = treasury.daily_totals()
+    return {
+        "income_statement": _income_statement(
+            revenue=treasury.revenue_cents(),
+            expense=treasury.expense_cents(),
+            capital=treasury.capital_cents(),
+            balance=balance,
+            by_vendor=treasury.expense_by_vendor(),
+        ),
+        "unit_economics": _unit_economics(*treasury.paid_job_totals()),
+        "runway": treasury_runway(treasury, reserve_cents=reserve_cents),
+        "balance_sparkline": sparkline(treasury.balance_samples(_SERIES_BUCKETS)),
+        "period": period,
+        "period_pnl": _treasury_period_pnl(days, period),
+        "forecast": _forecast(
+            balance, [revenue - expense for _, revenue, expense, _ in days], horizon_days
+        ),
     }
 
 
@@ -442,9 +522,8 @@ def main() -> None:
             sys.exit(1)
 
     treasury = Treasury()
-    entries = treasury.entries
-    report = build_report(
-        entries, reserve_cents=reserve_cents, period=period, horizon_days=horizon_days
+    report = treasury_report(
+        treasury, reserve_cents=reserve_cents, period=period, horizon_days=horizon_days
     )
     report["pending_refunds"] = treasury.pending_refunds()
     report["pending_refund_cents"] = sum(r["amount_cents"] for r in report["pending_refunds"])
