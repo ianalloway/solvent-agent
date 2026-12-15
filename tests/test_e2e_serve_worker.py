@@ -185,7 +185,7 @@ def test_the_worker_finishes_a_payment_that_serve_recorded_but_did_not_fulfil(ho
 
     # `serve` verifies and caches the payment, then dies before advancing the job.
     runner = client.app.state.agent._runner
-    monkeypatch.setattr(runner, "handle_webhook_payment", lambda payment: None)
+    monkeypatch.setattr(runner, "handle_webhook_payment", lambda payment, **kw: None)
     payload = _paid_event(job_id, order["session_id"], price)
     hook = client.post(
         "/webhooks/stripe", content=payload, headers={"Stripe-Signature": _sign(payload)}

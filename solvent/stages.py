@@ -271,8 +271,14 @@ class StageRunner(_PaymentStagesMixin, _FulfillStagesMixin):
 
         return self._stage_fulfill_and_book(validated, quote_obj, paid)
 
-    def advance_job(self, job_id: str) -> dict:
-        """Resume a job from its current DB state."""
+    def advance_job(self, job_id: str, *, fulfil: bool = True) -> dict:
+        """Resume a job from its current DB state.
+
+        ``fulfil=False`` stops once the payment is confirmed and booked, leaving
+        the job ``paid_pending_fulfill`` for a later call (or the worker) to
+        fulfil: the Stripe webhook books payment within the request and
+        fulfils after replying.
+        """
         if self.t.is_legacy_nano_job(job_id):
             return self._retired_payment(job_id)
         if self.t.pending_refunds(job_id):
@@ -324,10 +330,12 @@ class StageRunner(_PaymentStagesMixin, _FulfillStagesMixin):
 
             quote_obj = Quote(**{k: q_data[k] for k in q_data if k in Quote.__dataclass_fields__})
             paid = self._stage_paid(job, checkout, quote_obj)
-            if paid.get("stage") == "payment_pending":
+            if paid.get("stage") == "payment_pending" or not fulfil:
                 return paid
             return self._stage_fulfill_and_book(job, quote_obj, paid)
         if status in ("in_progress", "paid_pending_fulfill"):
+            if not fulfil:
+                return {"stage": status, "job_id": job_id}
             from .pricing import Quote
 
             quote_obj = Quote(**{k: q_data[k] for k in q_data if k in Quote.__dataclass_fields__})

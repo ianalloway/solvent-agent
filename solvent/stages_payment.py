@@ -230,8 +230,11 @@ class _PaymentStagesMixin:
             balance=self.t.balance_cents(),
         )
 
-    def handle_webhook_payment(self, payment: dict) -> dict | None:
-        """Apply a verified payment, or quarantine a late terminal-job payment."""
+    def handle_webhook_payment(self, payment: dict, *, fulfil: bool = True) -> dict | None:
+        """Apply a verified payment, or quarantine a late terminal-job payment.
+
+        ``fulfil=False`` books the payment and stops (see ``advance_job``).
+        """
         job_id = payment.get("job_id")
         if not job_id:
             return None
@@ -266,4 +269,4 @@ class _PaymentStagesMixin:
                         status=row["status"],
                     )
                 return self._hold_terminal_payment(job_id, verified)
-        return self.advance_job(job_id)
+        return self.advance_job(job_id, fulfil=fulfil)
