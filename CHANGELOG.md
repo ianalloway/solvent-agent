@@ -7,7 +7,10 @@ All notable changes to SOLVENT are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
-- `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.
+- `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.### Changed
+
+### Changed
+- The Stripe webhook books the payment and replies before the brief is written. Fulfilment used to run inside the webhook request, on the event loop: Stripe waited (and retries slow webhooks) and every other request queued behind it. It now runs after the reply, at most two at a time inside `serve`, with the worker taking the rest. In the load test (`scripts/loadtest/drive.py 200 --lift-caps`), the median webhook reply went from 1.3 s to 0.3–0.5 s and the median status poll from 1 s to under 60 ms.
 
 ### Fixed
 - The `ledger_totals` alert reads the ledger sum and the running totals from one snapshot. A write landing between two separate reads could look like drift and raise a false critical alert.

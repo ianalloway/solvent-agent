@@ -31,6 +31,11 @@ try:
 except ImportError:
     Request = object  # type: ignore[misc,assignment]
 
+try:  # FastAPI injects its own BackgroundTasks subclass, not Starlette's
+    from fastapi import BackgroundTasks
+except ImportError:
+    BackgroundTasks = object  # type: ignore[misc,assignment]
+
 try:
     from pydantic import BaseModel
 except ImportError:
@@ -713,8 +718,37 @@ def create_app(seed_cents: int = 10_000, fresh: bool = False) -> object:
 
         return PlainTextResponse(text)
 
+    # At most this many fulfilments run inside serve at once. They share the
+    # treasury lock with payment booking, so more of them makes webhooks queue;
+    # a paid job beyond the limit is left to the worker, which picks it up.
+    fulfil_slots = threading.BoundedSemaphore(2)
+
+    def _fulfil_paid_job(job_id: str) -> None:
+        """Fulfil a job the webhook just booked, after Stripe has its reply.
+
+        Runs in Starlette's thread pool. The lease keeps it from running beside
+        the worker; if this process dies part-way, the job stays
+        ``paid_pending_fulfill``/``in_progress`` and the worker resumes it.
+        """
+        if not fulfil_slots.acquire(blocking=False):
+            return  # busy: the worker fulfils it
+        try:
+            if agent.t.claim_job(job_id):
+                _fulfil_claimed(job_id)
+        finally:
+            fulfil_slots.release()
+
+    def _fulfil_claimed(job_id: str) -> None:
+        try:
+            agent._runner.advance_job(job_id)
+            _publish_status()
+        except Exception:
+            logging.getLogger(__name__).exception("fulfilment after webhook failed for %s", job_id)
+        finally:
+            agent.t.release_job(job_id)
+
     @app.post("/webhooks/stripe")
-    async def stripe_webhook(req: Request):
+    async def stripe_webhook(req: Request, background: BackgroundTasks):
         """Receive a Stripe event.
 
         The signature is verified FIRST.  Nothing from an unauthenticated body
@@ -746,11 +780,27 @@ def create_app(seed_cents: int = 10_000, fresh: bool = False) -> object:
         if not stripe.live:
             webhook_log.mark_skipped(event_id)
             return {"received": True, "ignored": True}
-        try:
+
+        def book() -> str | None:
+            """Record and book the payment; returns a job id still to fulfil."""
             payment = stripe.apply_webhook_event(event, treasury=agent.t)
-            if payment and payment.get("job_id"):
-                agent._runner.handle_webhook_payment(payment)
-                _publish_status()
+            if not (payment and payment.get("job_id")):
+                return None
+            agent._runner.handle_webhook_payment(payment, fulfil=False)
+            _publish_status()
+            status = (agent.t.get_job(payment["job_id"]) or {}).get("status")
+            return payment["job_id"] if status in ("paid_pending_fulfill", "in_progress") else None
+
+        try:
+            # Book the payment now; fulfil after replying. Fulfilment takes
+            # seconds and used to run here, and Stripe retries a slow webhook.
+            # Booking takes the treasury lock, so it runs in the thread pool,
+            # not on the event loop every other request shares.
+            from starlette.concurrency import run_in_threadpool
+
+            to_fulfil = await run_in_threadpool(book)
+            if to_fulfil:
+                background.add_task(_fulfil_paid_job, to_fulfil)
             webhook_log.mark_processed(event_id)
         except Exception as exc:
             webhook_log.mark_error(event_id, str(exc))
