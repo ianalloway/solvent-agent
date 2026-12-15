@@ -112,9 +112,32 @@ def runway(
     reserve floor. A net-positive trend reports ``cashflow_positive``.
     """
     entries = list(entries)
-    balance = sum(_signed(e) for e in entries)
     op = [e for e in entries if e.kind in ("revenue", "expense")]
+    times = [e.ts for e in op]
+    return _runway(
+        balance=sum(_signed(e) for e in entries),
+        net_op=sum(_signed(e) for e in op),
+        first=min(times) if times else None,
+        last=max(times) if times else None,
+        reserve_cents=reserve_cents,
+    )
 
+
+def treasury_runway(treasury: Treasury, *, reserve_cents: int = 0) -> dict:
+    """:func:`runway` for a whole treasury, from SQL aggregates instead of every row."""
+    span = treasury.operating_span()
+    return _runway(
+        balance=span["balance"],
+        net_op=span["net"],
+        first=span["first"],
+        last=span["last"],
+        reserve_cents=reserve_cents,
+    )
+
+
+def _runway(
+    *, balance: int, net_op: int, first: float | None, last: float | None, reserve_cents: int
+) -> dict:
     base: dict[str, int | float | str | bool | None] = {
         "balance_cents": balance,
         "reserve_cents": reserve_cents,
@@ -124,12 +147,10 @@ def runway(
         "cashflow_positive": None,
         "status": "idle",
     }
-    if not op:
+    if first is None or last is None:
         return base
 
-    times = [e.ts for e in op]
-    span_days = (max(times) - min(times)) / 86_400.0
-    net_op = sum(_signed(e) for e in op)
+    span_days = (last - first) / 86_400.0
     base["cashflow_positive"] = net_op >= 0
 
     if span_days < MIN_SPAN_DAYS:

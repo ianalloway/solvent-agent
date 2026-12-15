@@ -26,7 +26,7 @@ from .calibration import calibration_factor, cost_drift
 from .capacity import report as capacity_report
 from .checkout import load_policy as load_checkout_policy
 from .checkout import open_checkouts
-from .finance import runway
+from .finance import treasury_runway
 from .guardrails import Guardrails, load_spend_policy
 from .treasury import Treasury, fmt
 
@@ -86,7 +86,7 @@ def check_cash(t: Treasury) -> Alert:
             "Add operating capital: no vendor spend will be approved until it clears.",
         )
 
-    state = runway(t.entries, reserve_cents=policy.min_reserve_cents)
+    state = treasury_runway(t, reserve_cents=policy.min_reserve_cents)
     days = state.get("runway_days")
     if state.get("status") == "burning" and days is not None:
         if days <= RUNWAY_CRITICAL_DAYS:

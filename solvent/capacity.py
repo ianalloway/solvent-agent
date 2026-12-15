@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
@@ -69,24 +68,16 @@ def unit_costs(treasury: Treasury | None = None) -> dict[str, Any]:
     """Cost of fulfilling one job, per vendor, from history where possible."""
     t = treasury or Treasury()
 
-    by_job: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    # Expenses with a job and a vendor, refunds aside, summed in SQL.
     try:
-        for entry in t.entries:
-            if entry.kind != "expense" or not entry.job_id or entry.vendor == REFUND_VENDOR:
-                continue
-            if entry.vendor:
-                by_job[entry.job_id][entry.vendor] += entry.amount_cents
+        spent = t.job_vendor_costs(exclude_vendor=REFUND_VENDOR)
     except Exception:
-        by_job = {}
+        spent = {"jobs": 0}
 
-    if by_job:
-        vendors: dict[str, float] = defaultdict(float)
-        for spends in by_job.values():
-            for vendor, cents in spends.items():
-                vendors[vendor] += cents
-        jobs = len(by_job)
-        per_vendor = {vendor: total / jobs for vendor, total in vendors.items()}
-        payments = sum(len(s) for s in by_job.values()) / jobs
+    if spent["jobs"]:
+        jobs = spent["jobs"]
+        per_vendor = {vendor: total / jobs for vendor, total in spent["vendor_cents"].items()}
+        payments = spent["pairs"] / jobs
         return {
             "source": "realized",
             "sample_jobs": jobs,

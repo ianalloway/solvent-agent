@@ -57,7 +57,7 @@ def test_cash_is_ok_with_a_healthy_balance(treasury):
 
 def test_short_runway_is_critical(treasury):
     with mock.patch(
-        "solvent.alerts.runway",
+        "solvent.alerts.treasury_runway",
         return_value={"status": "burning", "runway_days": 3.0},
     ):
         alert = check_cash(treasury)
@@ -67,7 +67,7 @@ def test_short_runway_is_critical(treasury):
 
 def test_a_month_of_runway_only_warns(treasury):
     with mock.patch(
-        "solvent.alerts.runway",
+        "solvent.alerts.treasury_runway",
         return_value={"status": "burning", "runway_days": 20.0},
     ):
         assert check_cash(treasury).severity == WARN
@@ -223,7 +223,7 @@ def test_run_checks_covers_every_check(treasury):
 
 def test_a_broken_check_becomes_an_alert_not_a_crash(treasury):
     # A check that blows up must not take the whole sweep down with it.
-    with mock.patch("solvent.alerts.runway", side_effect=RuntimeError("boom")):
+    with mock.patch("solvent.alerts.treasury_runway", side_effect=RuntimeError("boom")):
         alerts = run_checks(treasury)
     broken = next(a for a in alerts if a.check == "cash")
     assert broken.severity == WARN
