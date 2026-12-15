@@ -484,6 +484,106 @@ class Treasury(_SchemaMixin, _RecordsMixin, _SessionsMixin):
             "pairs": pairs,
         }
 
+    # The calendar day (UTC) of a ledger row, as a day number since the epoch.
+    _DAY = (
+        "(CAST(ts / 86400.0 AS INTEGER)"
+        " - (ts < 0 AND CAST(ts / 86400.0 AS INTEGER) != ts / 86400.0))"
+    )
+
+    def expense_by_vendor(self) -> list[tuple[str, int]]:
+        """Expense totals by vendor, largest first, for the income statement.
+
+        A missing or empty vendor is ``"unattributed"``. Equal totals keep the
+        order of each vendor's first expense in :attr:`entries` (``ts``, then
+        ``id``), as the stable sort over the scan did.
+        """
+        name = "COALESCE(NULLIF(vendor, ''), 'unattributed')"
+        with self.lock(), self._conn() as conn:
+            rows = conn.execute(
+                f"""
+                WITH v AS (
+                    SELECT {name} AS name, SUM(amount_cents) AS total, MIN(ts) AS first_ts
+                    FROM ledger WHERE kind = 'expense' GROUP BY name
+                )
+                SELECT v.name, v.total, (
+                    SELECT MIN(id) FROM ledger
+                    WHERE kind = 'expense' AND ts = v.first_ts AND {name} = v.name
+                ) AS first_id
+                FROM v ORDER BY v.total DESC, v.first_ts, first_id
+                """
+            ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def paid_job_totals(self) -> tuple[int, int, int]:
+        """``(jobs, revenue, expense)`` over jobs whose revenue is positive.
+
+        Only revenue and expense rows with a non-empty job id count, as in
+        ``finance.unit_economics``.
+        """
+        with self.lock(), self._conn() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*), COALESCE(SUM(rev), 0), COALESCE(SUM(exp), 0) FROM (
+                    SELECT SUM(CASE WHEN kind = 'revenue' THEN amount_cents ELSE 0 END) AS rev,
+                           SUM(CASE WHEN kind = 'expense' THEN amount_cents ELSE 0 END) AS exp
+                    FROM ledger
+                    WHERE kind IN ('revenue', 'expense') AND job_id IS NOT NULL AND job_id != ''
+                    GROUP BY job_id
+                ) WHERE rev > 0
+                """
+            ).fetchone()
+        return (row[0], row[1], row[2])
+
+    def daily_totals(self) -> list[tuple[int, int, int, int]]:
+        """``(day, revenue, expense, other)`` per UTC day with entries, in order.
+
+        ``day`` counts days since 1970-01-01; ``other`` sums every kind that is
+        neither revenue nor expense (capital, and anything unknown).
+        """
+        with self.lock(), self._conn() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT {self._DAY} AS day,
+                       SUM(CASE WHEN kind = 'revenue' THEN amount_cents ELSE 0 END),
+                       SUM(CASE WHEN kind = 'expense' THEN amount_cents ELSE 0 END),
+                       SUM(CASE WHEN kind NOT IN ('revenue', 'expense')
+                                THEN amount_cents ELSE 0 END)
+                FROM ledger GROUP BY day ORDER BY day
+                """
+            ).fetchall()
+        return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+    def balance_samples(self, buckets: int) -> list[int]:
+        """The running balance after each entry, down-sampled to ``buckets`` points.
+
+        Entries run in ledger order (``ts``, then ``id``). With more entries
+        than ``buckets``, point ``i`` is the balance after entry
+        ``int(i * n / buckets)``, as in ``finance.balance_series``.
+        """
+        with self.lock(), self._conn() as conn:
+            n = conn.execute("SELECT COUNT(*) FROM ledger").fetchone()[0]
+            if n <= buckets:
+                picks = list(range(n))
+            else:
+                step = n / buckets
+                picks = [min(n - 1, int(i * step)) for i in range(buckets)]
+            if not picks:
+                return []
+            wanted = sorted({p + 1 for p in picks})
+            rows = conn.execute(
+                f"""
+                SELECT rn, running FROM (
+                    SELECT ROW_NUMBER() OVER w AS rn,
+                           SUM(CASE WHEN kind IN ('revenue', 'capital') THEN amount_cents
+                                    ELSE -amount_cents END) OVER w AS running
+                    FROM ledger WINDOW w AS (ORDER BY ts, id ROWS UNBOUNDED PRECEDING)
+                ) WHERE rn IN ({", ".join("?" * len(wanted))})
+                """,
+                wanted,
+            ).fetchall()
+        at = {row[0]: row[1] for row in rows}
+        return [at[p + 1] for p in picks]
+
     def _kind_total(self, kind: str) -> int:
         with self.lock(), self._conn() as conn:
             row = conn.execute(
