@@ -130,3 +130,38 @@ def test_processes_upgrading_an_old_database_at_once_agree_with_the_ledger(tmp_p
     with sqlite3.connect(path) as conn:
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
     assert set(TRIGGERS) <= names
+
+
+def test_the_drift_check_never_false_alarms_while_the_ledger_is_written(tmp_path):
+    # `solvent alerts` raises a critical (pushed to the phone) on drift. Reading
+    # the two sums in separate statements let a write land between them; with a
+    # writer that does not take the treasury lock, ~25% of checks saw "drift".
+    import threading
+
+    t = Treasury(tmp_path / "busy.db")
+    t.seed(1_000)
+    stop = threading.Event()
+
+    def writer():
+        conn = sqlite3.connect(t.path, timeout=30, isolation_level=None)
+        for _ in range(1_500):
+            if stop.is_set():
+                break
+            conn.execute(
+                "INSERT INTO ledger (id, kind, amount_cents, memo, ts) VALUES (?, 'revenue', 3, 'w', ?)",
+                (uuid.uuid4().hex, time.time()),
+            )
+            time.sleep(0.0005)
+        conn.close()
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    checks = alarms = 0
+    try:
+        while thread.is_alive() and checks < 150:
+            alarms += bool(t.ledger_totals_drift())
+            checks += 1
+    finally:
+        stop.set()
+        thread.join()
+    assert checks > 20 and alarms == 0
