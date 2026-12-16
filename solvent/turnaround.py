@@ -121,6 +121,48 @@ def humanise(seconds: float | None) -> str:
     return f"within {int(-(-seconds // 86_400))} day(s)"
 
 
+def held_backlog_seconds(treasury: Treasury | None = None) -> tuple[float, int]:
+    """Extra wait for a new order while paid jobs are held for spend capacity.
+
+    ``(seconds, held)``: the held jobs (#200) clear at the shop's throughput
+    ceiling (`capacity.report`), and a new order waits behind them. ``(0, 0)``
+    when nothing is held.
+    """
+    from .capacity import report as capacity_report
+
+    t = treasury or Treasury()
+    held = sum(1 for job in t.list_jobs() if job.get("current_stage") == "spend_deferred")
+    if not held:
+        return 0.0, 0
+    per_day = max(capacity_report(t)["ceiling_jobs_per_day"], 0.1)
+    return held / per_day * 86_400, held
+
+
+def quotable_promise(treasury: Treasury | None = None) -> dict[str, Any]:
+    """The turnaround to put on a quote: measured history plus any held backlog.
+
+    ``{"seconds", "text", "held_ahead"}``. Without enough history the measured
+    part is unknown, but a backlog is still stated, since it is known.
+    """
+    t = treasury or Treasury()
+    measured = promise_seconds(measure(t))
+    extra, held = held_backlog_seconds(t)
+    if not held:
+        return {
+            "seconds": measured,
+            "text": humanise(measured) if measured else "",
+            "held_ahead": 0,
+        }
+    total = (measured or 0.0) + extra
+    reason = f"{held} paid job(s) ahead are waiting for spend capacity"
+    text = (
+        f"{humanise(total)} ({reason})"
+        if measured
+        else f"at least {humanise(total)[len('within ') :]} ({reason})"
+    )
+    return {"seconds": total, "text": text, "held_ahead": held}
+
+
 def late_threshold_seconds(
     treasury: Treasury | None = None,
     *,

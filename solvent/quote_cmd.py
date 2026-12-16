@@ -152,17 +152,18 @@ def main() -> None:
     q = quote(job, policy)
 
     # What the shop has actually been delivering in, so a quote can say so.
-    promise = ""
+    # Paid jobs held for spend capacity are ahead of it, so they lengthen it.
+    promise, held_ahead = "", 0
     try:
-        from .turnaround import humanise, measure, promise_seconds
+        from .turnaround import quotable_promise
 
-        seconds = promise_seconds(measure())
-        promise = humanise(seconds) if seconds is not None else ""
+        found = quotable_promise()
+        promise, held_ahead = found["text"], found["held_ahead"]
     except Exception:
-        promise = ""
+        promise, held_ahead = "", 0
 
     if args.as_json:
-        print(json.dumps({**asdict(q), "turnaround": promise}, indent=2))
+        print(json.dumps({**asdict(q), "turnaround": promise, "held_ahead": held_ahead}, indent=2))
     else:
         print(format_quote(job, q, policy, promise))
 

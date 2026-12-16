@@ -205,3 +205,31 @@ def test_status_counts_held_jobs_apart_from_running_ones(capped):
     text = format_status(data)
     assert "0 running" in text
     assert "1 paid, held for spend capacity" in text
+
+
+def test_a_quote_promise_counts_the_paid_jobs_held_ahead(capped):
+    from solvent.capacity import report as capacity_report
+    from solvent.turnaround import quotable_promise
+
+    assert quotable_promise(capped.t)["held_ahead"] == 0
+    _order(capped, "J1")
+    _order(capped, "J2")  # held
+    found = quotable_promise(capped.t)
+    per_day = capacity_report(capped.t)["ceiling_jobs_per_day"]
+    assert found["held_ahead"] == 1
+    assert found["seconds"] == pytest.approx(86_400 / per_day, rel=0.01)
+    # Too little history for a measured promise, but the backlog is known.
+    assert found["text"].startswith("at least ")
+    assert "1 paid job(s) ahead are waiting for spend capacity" in found["text"]
+
+
+def test_with_history_the_backlog_is_added_to_the_measured_promise(capped, monkeypatch):
+    from solvent import turnaround
+
+    monkeypatch.setattr(turnaround, "promise_seconds", lambda rows, **kw: 600.0)
+    assert turnaround.quotable_promise(capped.t)["text"] == "within 10 minutes"
+    _order(capped, "J1")
+    _order(capped, "J2")
+    found = turnaround.quotable_promise(capped.t)
+    assert found["seconds"] > 600
+    assert found["text"].startswith("within ") and "1 paid job(s) ahead" in found["text"]
