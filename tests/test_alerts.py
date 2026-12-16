@@ -212,6 +212,7 @@ def test_run_checks_covers_every_check(treasury):
         "cash",
         "ledger_totals",
         "stuck_jobs",
+        "held_jobs",
         "approvals",
         "spend_headroom",
         "vendor_exposure",

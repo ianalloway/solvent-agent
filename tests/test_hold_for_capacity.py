@@ -159,3 +159,49 @@ def test_bad_hold_settings_make_the_policy_invalid(home, rules):  # noqa: F811
 
     _policy(home, **rules)
     assert load_spend_policy(home / ".solvent" / "spend_policy.json").invalid_reason
+
+
+# ---- what the operator sees -----------------------------------------------------
+
+
+def test_a_held_job_is_reported_as_held_not_stuck(capped):
+    from solvent.alerts import CRITICAL, OK, WARN, check_held_jobs, check_stuck_jobs
+
+    _order(capped, "J1")
+    _order(capped, "J2")
+    t = capped.t
+    # Past the 2h stuck threshold (or a shop's far shorter measured one), a held
+    # job used to be reported stuck at once, with "run solvent worker" advice.
+    assert check_stuck_jobs(t, now=time.time() + 3 * 3_600).severity == OK
+    held = check_held_jobs(t)
+    assert held.severity == WARN
+    assert "1 paid job(s) held for spend capacity (spend_velocity)" in held.message
+    assert "next retry" in held.message and "of 24h before refund" in held.message
+    assert "Lithium" not in held.message and "@x.test" not in held.message  # pushed to phones
+
+    near_refund = time.time() + 0.8 * 24 * 3_600
+    assert check_held_jobs(t, now=near_refund).severity == CRITICAL
+
+    _age_ledger(t, 3_700)
+    capped.advance_job("J2")
+    assert check_held_jobs(t).severity == OK
+
+
+def test_an_unheld_stalled_job_is_still_stuck(capped):
+    from solvent.alerts import WARN, check_stuck_jobs
+
+    _order(capped, "J1")
+    capped.t.upsert_job("J9", "paid_pending_fulfill", current_stage="fulfill")
+    assert check_stuck_jobs(capped.t, now=time.time() + 3 * 3_600).severity in (WARN, "critical")
+
+
+def test_status_counts_held_jobs_apart_from_running_ones(capped):
+    from solvent.status import format_status, gather
+
+    _order(capped, "J1")
+    _order(capped, "J2")
+    data = gather(capped.t)
+    assert data["held_for_capacity"] == 1
+    text = format_status(data)
+    assert "0 running" in text
+    assert "1 paid, held for spend capacity" in text
