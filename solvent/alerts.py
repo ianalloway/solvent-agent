@@ -40,6 +40,11 @@ _RANK = {OK: 0, WARN: 1, CRITICAL: 2}
 STUCK_JOB_WARN_HOURS = 2.0
 STUCK_JOB_CRITICAL_HOURS = 12.0
 
+#: Job stage of a paid job held for spend capacity (stages_fulfill._hold_for_capacity).
+HELD_STAGE = "spend_deferred"
+#: A held job is critical once it has waited this share of max_hold_hours.
+HELD_CRITICAL_FRACTION = 0.75
+
 #: Days of runway.
 RUNWAY_WARN_DAYS = 30.0
 RUNWAY_CRITICAL_DAYS = 7.0
@@ -172,6 +177,8 @@ def check_stuck_jobs(t: Treasury, *, now: float | None = None) -> Alert:
 
     stuck = []
     for job in t.list_jobs_by_status(["paid_pending_fulfill", "in_progress"]):
+        if job.get("current_stage") == HELD_STAGE:
+            continue  # held for spend capacity on purpose: see check_held_jobs
         age = (stamp - float(job.get("updated_at") or job.get("created_at") or stamp)) / 3_600
         if age >= warn_hours:
             stuck.append((job.get("id"), round(age, 1)))
@@ -185,6 +192,62 @@ def check_stuck_jobs(t: Treasury, *, now: float | None = None) -> Alert:
         severity,
         f"{len(stuck)} paid job(s) not delivered: {names}",
         "Run `solvent worker` — the customer has paid and is waiting.",
+    )
+
+
+def held_jobs(t: Treasury) -> list[dict]:
+    """Paid jobs held for spend capacity: id, when the hold began, next retry, rules."""
+    out = []
+    for job in t.list_jobs_by_status(["paid_pending_fulfill"]):
+        if job.get("current_stage") != HELD_STAGE:
+            continue
+        holds = [e for e in t.list_events(job["id"]) if e.get("stage") == HELD_STAGE]
+        if not holds:
+            continue
+        latest = max(holds, key=lambda e: e["ts"])
+        try:
+            rules = json.loads(latest.get("payload_json") or "{}").get("rules") or []
+        except ValueError:
+            rules = []
+        out.append(
+            {
+                "job_id": job["id"],
+                "held_since": min(e["ts"] for e in holds),
+                "retry_at": job.get("not_before"),
+                "rules": [r for r in rules if isinstance(r, str)],
+            }
+        )
+    return sorted(out, key=lambda h: h["held_since"])
+
+
+def check_held_jobs(t: Treasury, *, now: float | None = None) -> Alert:
+    """Paid jobs waiting for a rolling spend limit to free up, not refunded.
+
+    They retry on their own (#200). Warn while any wait, so the operator knows
+    the shop is at capacity; critical once the oldest nears the policy's
+    max_hold_hours, after which its customer is refunded.
+    """
+    from .guardrails import load_spend_policy
+
+    held = held_jobs(t)
+    if not held:
+        return Alert("held_jobs", OK, "no paid job is held for spend capacity")
+    stamp = now if now is not None else time.time()
+    max_hours = load_spend_policy().max_hold_hours or 24
+    oldest = (stamp - held[0]["held_since"]) / 3_600
+    rules = sorted({r for h in held for r in h["rules"]}) or ["a spend limit"]
+    retries = [h["retry_at"] for h in held if h["retry_at"]]
+    next_retry = (
+        time.strftime("%H:%M UTC", time.gmtime(min(retries))) if retries else "on the next pass"
+    )
+    severity = CRITICAL if oldest >= HELD_CRITICAL_FRACTION * max_hours else WARN
+    return Alert(
+        "held_jobs",
+        severity,
+        f"{len(held)} paid job(s) held for spend capacity ({', '.join(rules)}); "
+        f"next retry {next_retry}; oldest held {oldest:.1f}h of {max_hours}h before refund",
+        "They retry on their own. To clear them sooner, raise the limit named "
+        "in spend_policy.json (`solvent capacity` shows which one binds).",
     )
 
 
@@ -302,6 +365,7 @@ CHECKS: tuple[tuple[str, Callable[[Treasury], Alert]], ...] = (
     ("cash", check_cash),
     ("ledger_totals", check_ledger_totals),
     ("stuck_jobs", check_stuck_jobs),
+    ("held_jobs", check_held_jobs),
     ("approvals", check_approvals),
     ("spend_headroom", check_spend_headroom),
     ("vendor_exposure", check_vendor_exposure),

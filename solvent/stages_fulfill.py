@@ -21,9 +21,10 @@ from .treasury import REFUND_VENDOR
 #: Spend rules that a wait can satisfy: each counts spend over a rolling window.
 #: A paid job blocked only by these is held for capacity instead of refunded.
 WINDOW_RULES = frozenset({"spend_velocity", "daily_budget", "vendor_daily_budget"})
-#: How long a held job waits before the worker tries its spend again.
+#: Defaults for how long a held job waits between spend retries, and in total
+#: before it is refunded; ``hold_retry_minutes`` / ``max_hold_hours`` in
+#: ``spend_policy.json`` override them.
 HOLD_RETRY_SECONDS = 15 * 60
-#: How long a job may be held in total before it is refunded after all.
 MAX_HOLD_SECONDS = 24 * 3600
 
 
@@ -71,9 +72,11 @@ class _FulfillStagesMixin:
             (e["ts"] for e in self.t.list_events(job_id) if e.get("stage") == "spend_deferred"),
             default=now,
         )
-        if now - held_since >= MAX_HOLD_SECONDS:
+        policy = self.guard.policy
+        max_hold = getattr(policy, "max_hold_hours", MAX_HOLD_SECONDS // 3600) * 3600
+        if now - held_since >= max_hold:
             return None
-        retry_at = now + HOLD_RETRY_SECONDS
+        retry_at = now + getattr(policy, "hold_retry_minutes", HOLD_RETRY_SECONDS // 60) * 60
         self.t.upsert_job(
             job_id,
             "paid_pending_fulfill",

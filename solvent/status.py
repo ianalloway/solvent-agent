@@ -66,6 +66,8 @@ def gather(treasury=None) -> dict[str, Any]:
     for j in jobs:
         s = j.get("status", "unknown")
         status_counts[s] = status_counts.get(s, 0) + 1
+    # Paid jobs held for spend capacity sit in paid_pending_fulfill but are not running.
+    held = sum(1 for j in jobs if j.get("current_stage") == "spend_deferred")
 
     # Most recent job
     last_job = None
@@ -90,6 +92,7 @@ def gather(treasury=None) -> dict[str, Any]:
         "margin_pct": snap.get("margin_pct", 0.0),
         "total_jobs": len(jobs),
         "status_counts": status_counts,
+        "held_for_capacity": held,
         "last_job": {
             "id": last_job["id"],
             "topic": (last_job.get("topic") or "")[:60],
@@ -121,12 +124,15 @@ def format_status(data: dict) -> str:
     # Jobs
     total = data["total_jobs"]
     counts = data["status_counts"]
-    active = counts.get("in_progress", 0) + counts.get("paid_pending_fulfill", 0)
+    held = data.get("held_for_capacity", 0)
+    active = counts.get("in_progress", 0) + counts.get("paid_pending_fulfill", 0) - held
     pending = counts.get("awaiting_payment", 0)
     done = counts.get("completed", 0)
     failed = counts.get("failed", 0)
 
     lines.append(f"  Jobs      {total} total  •  {active} running  •  {pending} awaiting payment")
+    if held:
+        lines.append(f"            {held} paid, held for spend capacity (they retry on their own)")
     lines.append(f"            {done} completed  •  {failed} failed")
 
     last = data.get("last_job")

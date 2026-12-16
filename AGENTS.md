@@ -73,7 +73,8 @@ the delivery email and served from `/briefs/{id}?format=pdf` behind the same
 delivery token.
 
 `turnaround.py` measures paid-to-delivered time from the ledger and the event
-log, quotes a promise at a percentile (shown on accepted quotes), and defines
+log, quotes a promise at a percentile (shown on accepted quotes, lengthened by the wait
+for any paid jobs held for spend capacity), and defines
 "late" for `alerts.py` from the shop's own p95 where there is history.
 
 `ops.py` serves the business reports as operator-only slash commands on the

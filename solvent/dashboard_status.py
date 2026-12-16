@@ -168,13 +168,24 @@ def build_status_data(snapshot: dict, log: list[dict]) -> dict:
         from .treasury import Treasury
 
         t = Treasury()
-        stuck = [j for j in t.list_jobs() if j.get("status") in STUCK_STATUSES]
+        jobs = t.list_jobs()
+        held = [j for j in jobs if j.get("current_stage") == "spend_deferred"]
+        stuck = [
+            j
+            for j in jobs
+            if j.get("status") in STUCK_STATUSES and j.get("current_stage") != "spend_deferred"
+        ]
         metrics = t.list_metrics()
         drift_rows = [
             m
             for m in metrics
             if m.get("margin_drift_cents") is not None and abs(m.get("margin_drift_cents", 0)) > 0
         ]
+        if held:
+            ops_html += (
+                f"<h3>Held for spend capacity</h3><p>{len(held)} paid job(s) waiting for a "
+                "rolling spend limit to free up; they retry on their own.</p>"
+            )
         if stuck:
             ops_html += "<h3>Stuck jobs</h3><ul>"
             for j in stuck[:10]:
