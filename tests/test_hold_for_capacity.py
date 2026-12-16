@@ -124,3 +124,38 @@ def test_a_job_held_too_long_is_refunded(capped):
     capped.advance_job("J2")
     assert t.get_job("J2")["status"] == "failed"
     assert t.job_refund_cents("J2") == JOB["budget_cents"]
+
+
+def test_the_retry_interval_comes_from_the_spend_policy(home, monkeypatch):  # noqa: F811
+    _policy(home, max_txns_per_hour=3, hold_retry_minutes=5)
+    agent = Solvent(seed_cents=50_000, fresh=True)
+    _order(agent, "J1")
+    before = time.time()
+    held = _order(agent, "J2")
+    assert held["stage"] == "spend_deferred"
+    assert before + 5 * 60 - 5 <= held["retry_at"] <= time.time() + 5 * 60 + 5
+
+
+def test_max_hold_zero_refunds_at_once_as_before(home):  # noqa: F811
+    _policy(home, max_txns_per_hour=3, max_hold_hours=0)
+    agent = Solvent(seed_cents=50_000, fresh=True)
+    _order(agent, "J1")
+    _order(agent, "J2")
+    assert agent.t.get_job("J2")["status"] == "failed"
+    assert agent.t.job_refund_cents("J2") == JOB["budget_cents"]
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"hold_retry_minutes": 0},
+        {"hold_retry_minutes": 2.5},
+        {"max_hold_hours": -1},
+        {"max_hold_hours": "1"},
+    ],
+)
+def test_bad_hold_settings_make_the_policy_invalid(home, rules):  # noqa: F811
+    from solvent.guardrails import load_spend_policy
+
+    _policy(home, **rules)
+    assert load_spend_policy(home / ".solvent" / "spend_policy.json").invalid_reason

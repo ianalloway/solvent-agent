@@ -84,6 +84,11 @@ class SpendPolicy:
     job_budget_cents: int = 15_000  # $150 / job
     # Spends strictly above this amount need a human decision. None disables it.
     approval_threshold_cents: int | None = None
+    # A paid job blocked only by a rolling-window limit (hourly payments, daily
+    # budgets) is held and its spend retried this often, instead of refunded...
+    hold_retry_minutes: int = 15
+    # ...for at most this long, then refunded. 0 turns holding off (refund at once).
+    max_hold_hours: int = 24
     # Human-readable notes about overrides that loosened or disabled a limit.
     warnings: list[str] = field(default_factory=list, compare=False)
     # Set when a policy file exists but cannot be read or is invalid. Every
@@ -290,6 +295,13 @@ def _apply_policy_file(policy: SpendPolicy, override_path: Path) -> SpendPolicy:
         ):
             return invalid("vendor_daily_overrides must map vendor -> whole non-negative cents")
         policy.vendor_daily_overrides = {k: int(v) for k, v in overrides.items()}
+
+    for key, least in (("hold_retry_minutes", 1), ("max_hold_hours", 0)):
+        if key in data:
+            value = data[key]
+            if not _is_whole_cents(value) or int(value) < least:
+                return invalid(f"{key} must be a whole number of at least {least}, got {value!r}")
+            setattr(policy, key, int(value))
 
     if "approval_threshold_cents" in data:
         threshold = data["approval_threshold_cents"]

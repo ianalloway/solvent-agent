@@ -55,6 +55,8 @@ def gather(treasury: Treasury | None = None, policy: SpendPolicy | None = None) 
             "approval_threshold_cents": guard.policy.approval_threshold_cents,
             "warnings": list(guard.policy.warnings),
             "invalid_reason": guard.policy.invalid_reason,
+            "hold_retry_minutes": guard.policy.hold_retry_minutes,
+            "max_hold_hours": guard.policy.max_hold_hours,
         },
         "spent_24h_cents": spent_24h,
         "daily_headroom_cents": max(daily_cap - spent_24h, 0),
@@ -79,6 +81,13 @@ def _approval_label(cents: int | None) -> str:
     return f"spends above {fmt(cents)} held for approval (approval_threshold_cents)"
 
 
+def _hold_label(policy: dict) -> str:
+    hours = policy.get("max_hold_hours")
+    if not hours:
+        return "off (a paid job blocked by a rolling limit is refunded)"
+    return f"retry every {policy.get('hold_retry_minutes')} min for up to {hours}h, then refund"
+
+
 def format_guardrails(data: dict) -> str:
     """Render the guardrail snapshot for a terminal."""
     policy = data["policy"]
@@ -99,6 +108,7 @@ def format_guardrails(data: dict) -> str:
         f"({fmt(data['reserve_headroom_cents'])} spendable)",
         f"  Per-job budget       {_job_budget_label(policy.get('job_budget_cents'))}",
         f"  Human approval       {_approval_label(policy.get('approval_threshold_cents'))}",
+        f"  Hold at a limit      {_hold_label(policy)}",
         *(
             [f"  SPENDS DENIED        {policy['invalid_reason']}"]
             if policy.get("invalid_reason")
