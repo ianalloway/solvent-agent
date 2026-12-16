@@ -6,7 +6,7 @@ authors:
   - family-names: Alloway
     given-names: Ian
 version: "0.4.0"
-date-released: 2026-12-10
+date-released: 2026-12-16
 url: "https://github.com/ianalloway/solvent-agent/releases/tag/v0.4.0"
 repository-code: "https://github.com/ianalloway/solvent-agent"
 license: MIT

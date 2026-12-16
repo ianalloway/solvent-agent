@@ -6,35 +6,24 @@ All notable changes to SOLVENT are recorded here. The format follows
 
 ## [Unreleased]
 
-### Changed
-- The health sweep (`solvent alerts`, and the worker's every 15 minutes) no longer loads the whole ledger three times. Runway, measured turnaround and the capacity model's unit costs come from SQL aggregates and the running totals: about 200 ms instead of 1.3 s a sweep at 100,000 ledger entries. The daily digest's runway line uses the same path. `solvent capacity --json` may list `per_vendor_cents` in a different order (by each vendor's first spend); every figure is unchanged.
-- `solvent finance` builds its report from SQL aggregates instead of loading the whole ledger: about 180 ms instead of 820 ms at 100,000 ledger entries, with the same output (text and `--json`).
+## [0.4.0] - 2026-12-16
 
-### Added
-- `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.
-
-### Changed
-- The Stripe webhook books the payment and replies before the brief is written. Fulfilment used to run inside the webhook request, on the event loop: Stripe waited (and retries slow webhooks) and every other request queued behind it. It now runs after the reply, at most two at a time inside `serve`, with the worker taking the rest. In the load test (`scripts/loadtest/drive.py 200 --lift-caps`), the median webhook reply went from 1.3 s to 0.3–0.5 s and the median status poll from 1 s to under 60 ms.
-- A paid job whose vendor spend is blocked only by a rolling-window limit (the hourly payment cap, the daily budget or a vendor's daily cap) is held and retried every 15 minutes instead of refunded. Those limits free up as time passes; refunding every customer who arrived after the cap was hit turned a busy hour into lost orders. In the load test at the default policy, 138 paid jobs were held and 0 refunded, against 140 refunded before. A block that waiting cannot clear (the per-transaction cap, a vendor not on the allowlist, the job budget), anything already delivered, or a job held for 24 hours is refunded as before. Each hold is a `spend_deferred` event and operator push, and a held job waits in `paid_pending_fulfill` with a `not_before` time the worker respects.
-
-### Fixed
-- The `ledger_totals` alert reads the ledger sum and the running totals from one snapshot. A write landing between two separate reads could look like drift and raise a false critical alert.
-- Python 3.13 is tested in CI and listed in the package classifiers.
-
-## [0.4.0] - 2026-12-10
-
-Minor release. **Breaking:** the Nano payment rail is removed (see
-*Removed* below and `docs/NANO_SETTLE.md`); anyone with outstanding Nano jobs
-must reconcile them before upgrading. New: SOLVENT plugs into an OpenClaw
-Gateway (`solvent connect`; job pushes, health alerts, a daily digest and spend
+Minor release. **Breaking:** the Nano payment rail is removed (see *Removed*
+below and `docs/NANO_SETTLE.md`); anyone with outstanding Nano jobs must
+reconcile them before upgrading. New: SOLVENT plugs into an OpenClaw Gateway
+(`solvent connect`; job pushes, health alerts, a daily digest and spend
 approvals on your phone) and backs itself up (`solvent backup`). A spend above
-the approval threshold now waits for your decision instead of refunding the
-customer. Everything else is money-path, security and performance hardening,
-with no config changes required for Stripe or simulation users. Seeded
+the approval threshold now waits for your decision, and a paid job that hits a
+rolling spend limit waits for capacity, instead of refunding the customer.
+Everything else is money-path, security and performance hardening, with no
+config changes required for Stripe or simulation users. Seeded
 simulation/optimization results that involved declined jobs should be
 regenerated.
 
 ### Added
+- `solvent alerts` checks that the running balance totals match the ledger (`ledger_totals`). A difference is critical, since every balance figure (cash, runway, the spend guard's reserve) reads those totals; the alert names the kinds that differ and points to `solvent reconcile --rebuild-totals`. The worker's 15-minute sweep pushes it like any other alert.
+- `solvent alerts` gains `held_jobs`: paid jobs held for spend capacity are reported as held (with the rules holding them, the next retry and the oldest hold against `max_hold_hours`), not as stuck. It warns while any are held and goes critical from 75% of the maximum hold, when refunds are near. `solvent status` and the dashboard count them apart from running and stuck jobs.
+- `spend_policy.json` sets the hold: `hold_retry_minutes` (default 15) and `max_hold_hours` (default 24; `0` turns holding off and refunds at once). `solvent guardrails` shows the setting in force.
 - `solvent doctor` checks that the running balance totals match the ledger (`ledger_totals`), and `solvent reconcile --rebuild-totals` recomputes them if they ever drift (for example after a hand edit of the database).
 - `solvent connect --install-skill` installs a `solvent` skill into an OpenClaw Gateway's workspace, so the Gateway's agent can quote, order and track briefs and read reports through SOLVENT's HTTP API. Plain `solvent connect` reports what the Gateway still needs. See `docs/OPENCLAW.md`.
 - `solvent doctor` gains `public_exposure`, `base_url` and `openclaw_skill` checks. `public_exposure` flags plain http on a non-local base URL, an https proxy without `SOLVENT_LOCAL_ACCESS=never`, and a dashboard token under 32 characters. `base_url` flags a saved `base_url` that silently overrides `SOLVENT_BASE_URL` for `serve`/`worker`.
@@ -46,6 +35,11 @@ regenerated.
 - `solvent backup` writes an owner-only archive of the treasury and webhook databases (online SQLite snapshots, consistent under live writes), config, policies, workspace and delivered briefs, with a manifest of row counts. `--keep` prunes old archives, `--list` lists them, `--verify` checks integrity against the manifest, and `--restore --into` unpacks into an empty directory. `docs/HETZNER.md` adds a daily systemd timer.
 
 ### Changed
+- The health sweep (`solvent alerts`, and the worker's every 15 minutes) no longer loads the whole ledger three times. Runway, measured turnaround and the capacity model's unit costs come from SQL aggregates and the running totals: about 200 ms instead of 1.3 s a sweep at 100,000 ledger entries. The daily digest's runway line uses the same path. `solvent capacity --json` may list `per_vendor_cents` in a different order (by each vendor's first spend); every figure is unchanged.
+- `solvent finance` builds its report from SQL aggregates instead of loading the whole ledger: about 180 ms instead of 820 ms at 100,000 ledger entries, with the same output (text and `--json`).
+- The Stripe webhook books the payment and replies before the brief is written. Fulfilment used to run inside the webhook request, on the event loop: Stripe waited (and retries slow webhooks) and every other request queued behind it. It now runs after the reply, at most two at a time inside `serve`, with the worker taking the rest. In the load test (`scripts/loadtest/drive.py 200 --lift-caps`), the median webhook reply went from 1.3 s to 0.3–0.5 s and the median status poll from 1 s to under 60 ms.
+- A paid job whose vendor spend is blocked only by a rolling-window limit (the hourly payment cap, the daily budget or a vendor's daily cap) is held and retried every 15 minutes instead of refunded. Those limits free up as time passes; refunding every customer who arrived after the cap was hit turned a busy hour into lost orders. In the load test at the default policy, 138 paid jobs were held and 0 refunded, against 140 refunded before. A block that waiting cannot clear (the per-transaction cap, a vendor not on the allowlist, the job budget), anything already delivered, or a job held for 24 hours is refunded as before. Each hold is a `spend_deferred` event and operator push, and a held job waits in `paid_pending_fulfill` with a `not_before` time the worker respects.
+- `solvent quote` lengthens its delivery promise by the wait for paid jobs held for spend capacity ahead of a new order (held jobs divided by the jobs-per-day ceiling), says so, and reports `held_ahead` in `--json`.
 - Spend checks compute their 24h, hourly and per-job totals in SQL instead of loading the whole ledger four times under the treasury lock: about 16 ms instead of 2 s per check at 100,000 ledger entries. Two ledger indexes are added on startup.
 - The job stages read a job's revenue and expenses with per-job SQL queries (`Treasury.entries_for_job`, `expense_aggregate`) instead of loading the whole ledger four or five times per job, partly under the treasury lock. One job end to end at 100,000 ledger entries: about 110 ms instead of 1.3 s. Resuming a paid job: about 40 ms instead of 1.7 s.
 - `balance_cents` and the revenue, expense and capital totals read running per-kind totals (`ledger_totals`, kept exact by SQLite triggers on every ledger insert, update and delete) instead of summing the whole ledger: 0.16 ms instead of 7 ms a call at 100,000 entries, about ten calls per job. An existing database builds the totals from its ledger once, on first open after upgrading (about 16 ms at 100,000 entries).
@@ -54,6 +48,9 @@ regenerated.
 - Package metadata declares the license as an SPDX expression (`License-Expression: MIT`) and needs `setuptools>=77` to build. Installing is unaffected.
 
 ### Fixed
+- The `ledger_totals` alert reads the ledger sum and the running totals from one snapshot. A write landing between two separate reads could look like drift and raise a false critical alert.
+- Python 3.13 is tested in CI and listed in the package classifiers.
+- A paid job held for spend capacity is no longer reported by `stuck_jobs` (with the advice to run `solvent worker`), which happened as soon as it passed the shop's late threshold.
 - The chat `summarize` tool works again. Chat passed the model's reply where the tool expects `(text, usage)`, so every call failed the chat turn.
 - A chat tool can no longer fail the whole chat turn. A malformed budget, job id or text (the model chooses tool arguments, and a customer can steer the model) comes back to the model as an argument error, and any other tool error is logged and answered with a generic error that never includes the exception text.
 - A denied spend now reports every spend-policy rule it breaks, not just the first. `Decision` gains `violations` (plus `rules`/`reasons`/`summary`), `as_dict()` and `spend_blocked` events carry `rules` and `violations`, and `GuardrailError` names every reason and exposes the decision. `rule`/`reason` are unchanged: still the first (primary) violation. The approval hook is still only asked when no hard rule is broken.
