@@ -57,6 +57,19 @@ solvent finance                 # income statement, unit economics, runway
 Then open the dashboard path the demo prints (`~/.solvent/treasury_dashboard.html`
 for a pip/pipx install, or under `$SOLVENT_HOME` if you set it).
 
+Already use SOLVENT or have provider credentials in your shell? On macOS or Linux,
+run the demo with a fresh temporary home and a clean environment to avoid touching
+your existing treasury or selecting live providers:
+
+```bash
+demo_home=$(mktemp -d)
+env -i PATH="$PATH" HOME="$demo_home" SOLVENT_HOME="$demo_home" solvent --no-onboard
+env -i PATH="$PATH" HOME="$demo_home" SOLVENT_HOME="$demo_home" solvent finance
+```
+
+The demo writes only to the new application home; open the dashboard printed by
+the CLI. This is a simulation, not a real payment or revenue.
+
 Try the margin gate on its own. This dry run declines an $8 order and returns a counter-offer that clears the margin floor:
 
 ```bash
