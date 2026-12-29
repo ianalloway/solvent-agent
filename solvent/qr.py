@@ -22,10 +22,11 @@ def _ascii_qr(data: str) -> str:
 def _png_bytes(data: str) -> bytes | None:
     try:
         import qrcode
+        from qrcode.image.pure import PyPNGImage
 
-        img = qrcode.make(data)
+        img = qrcode.make(data, image_factory=PyPNGImage)
         buf = io.BytesIO()
-        img.save(buf, format="PNG")
+        img.save(buf)
         return buf.getvalue()
     except ImportError:
         return None
@@ -47,7 +48,7 @@ def render_token(token: str, host: str = "", port: int = 0) -> str:
         lines.append("")
         lines.append(ascii_art)
     else:
-        lines.append("(Install qrcode[pil] for a scannable QR image)")
+        lines.append("(Install solvent-agent[qr] for a scannable QR image)")
 
     lines.append("\nIt works once: redeem it with POST /api/pair/verify before it expires.")
     return "\n".join(lines)
