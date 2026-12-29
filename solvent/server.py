@@ -491,7 +491,7 @@ def create_app(seed_cents: int = 10_000, fresh: bool = False) -> object:
             from starlette.responses import Response
 
             return Response(content=png, media_type="image/png")
-        return JSONResponse({"token": token, "note": "install qrcode[pil] for PNG output"})
+        return JSONResponse({"token": token, "note": "install solvent-agent[qr] for PNG output"})
 
     @app.post("/api/pair/verify")
     async def api_pair_verify(req: Request):

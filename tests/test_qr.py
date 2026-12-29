@@ -9,6 +9,7 @@ cover that logic and stay green whether or not qrcode is present.
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 
 import pytest
@@ -44,9 +45,26 @@ def test_png_bytes_returns_none_when_qrcode_absent(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.skipif(not _QRCODE_AVAILABLE, reason="qrcode not installed in this env")
 def test_png_bytes_returns_png_when_qrcode_present() -> None:
-    data = png_bytes("TOK123")
+    png = pytest.importorskip("png")
+    import qrcode
+
+    payload = "solvent://pair?host=pair.example.com&port=443&tls=1&token=TOK123"
+    data = png_bytes("TOK123", host="pair.example.com", port=443)
     assert data is not None
-    assert data[:4] == b"\x89PNG"
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height, rows, _info = png.Reader(file=io.BytesIO(data)).asRGBA8()
+    qr = qrcode.QRCode()
+    qr.add_data(payload)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    size = len(matrix)
+    assert width == height == size * qr.box_size
+    # Compare each module of the PNG to the full expected pairing payload.
+    pixels = list(rows)
+    for y, modules in enumerate(matrix):
+        for x, dark in enumerate(modules):
+            offset = x * qr.box_size * 4
+            assert pixels[y * qr.box_size][offset] == (0 if dark else 255)
 
 
 def test_ascii_qr_empty_when_qrcode_absent(monkeypatch: pytest.MonkeyPatch) -> None:

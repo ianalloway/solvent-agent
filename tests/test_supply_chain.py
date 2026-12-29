@@ -35,11 +35,19 @@ def test_publish_keeps_trusted_publishing_scope() -> None:
 
 def test_security_floors_present() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for floor in ("urllib3>=2.8.0", "certifi>=2026.10.19", "anyio>=4.14.2", "pillow>=13.0.0"):
+    for floor in ("urllib3>=2.8.0", "certifi>=2026.10.19", "anyio>=4.14.2"):
         assert floor in pyproject, floor
     constraints = (ROOT / "constraints.txt").read_text(encoding="utf-8")
-    for pin in ("urllib3==", "certifi==", "anyio==", "pillow=="):
+    for pin in ("urllib3==", "certifi==", "anyio==", "qrcode==", "pypng=="):
         assert pin in constraints, pin
+
+    # QR is write-only; keep both replacement dependencies audited and prevent
+    # re-introducing the vulnerable optional image backend.
+    assert "pillow" not in pyproject.lower()
+    assert "qrcode[pil]" not in pyproject.lower()
+    assert "pillow==" not in constraints.lower()
+    for dep in ("qrcode>=7.4.2", "pypng>=0.20220715.0"):
+        assert pyproject.count(dep) == 2, dep
 
 
 def test_every_workflow_parses_as_yaml() -> None:
